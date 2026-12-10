@@ -1,31 +1,46 @@
 # 相册小帮手 · Photo Index
 
-本地优先的多端相册工具：**浏览、去重、按图里的文字搜、按人脸找人**，全都在你自己的设备上算，不联网、不上传、不建账号。
+**把相册变成本地搜索引擎**：图片里的文字能搜、人脸能找人、重复照片能去重。所有计算都在你自己的设备上完成，不联网、不上传、不建账号。
 
-支持 macOS 桌面、Android、iOS 三端，同一套界面逻辑（Flutter），同一套聚类参数。
+## 下载
 
-| | |
-|---|---|
-| 版本 | 0.6.5 (build 11) |
-| 平台 | macOS 13+ (Apple Silicon) · Android 8.0+ (API 26+) · iOS 15+ |
-| 语言 / 框架 | Dart / Flutter 3.50 · C++17 · Kotlin · Swift |
-| 许可证 | 代码 MIT（模型各自许可，见文末） |
+最新版本 **0.6.5** · 2026-12-10 · [全部版本与更新说明](../../releases)
+
+| 平台 | 下载 | 大小 | 系统要求 |
+|---|---|---|---|
+| **macOS** | [photo-index-macos-v0.6.5.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [zip 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.zip) | 182 MB / 177 MB | macOS 13+，Apple Silicon（M1 及以后） |
+| **Android** | [photo-index-android-arm64-v0.6.5.apk](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-android-arm64-v0.6.5.apk) | 215 MB | Android 8.0+，arm64 机型 |
+| **iOS** | [photo-index-ios-v0.6.5-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-ios-v0.6.5-unsigned.ipa) | 7.2 MB | iOS 15+，需自行签名 |
+
+安装：
+
+1. **macOS** —— 打开 dmg，把「相册小帮手」拖进「应用程序」。第一次启动被系统拦下时，在应用图标上**右键 → 打开**，之后正常双击即可。
+2. **Android** —— 手机上直接打开 apk，按提示允许「安装未知应用」。从旧版升级时用 `adb install -r -d <apk>`（版本号会升到 2011）。
+3. **iOS** —— 未签名包，用 Xcode、Sideloadly 或 AltStore 签一次即可安装；也可以按 [BUILD.md](BUILD.md) 自己编。
+
+首次打开会申请相册读取权限，然后在你本机建索引：1 万张大约几分钟，之后冷启动 1 秒内可用。
+
+## 它能解决什么问题
+
+- **记得图上有字，不记得哪张图**：发票、门票、菜单、公示牌、聊天截图，输入关键词直接定位，命中片段高亮显示。
+- **同一张照片存了好几份**：连拍、重复保存、截图副本自动归组，一次清掉。
+- **只想看某个人的照片**：人脸聚类后按人物浏览，支持命名与隐藏。
 
 ## 界面
 
-照片页：按年 / 月 / 日聚合的时间轴，顶部可切「全部 / 照片 / 视频」，支持相册与文件夹筛选。
+照片页：按年 / 月 / 日聚合的时间轴，顶部可切「全部 / 照片 / 视频」，也支持相册与文件夹筛选。
 
 ![照片页](screenshots/01-照片页.jpg)
 
-图中文字：离线 OCR 的结果会落盘，关掉再开不用重跑；识别进度按「已认 x / y 张」显示，只补没认过的。
+图中文字：离线 OCR 结果会落盘，关掉再开不用重跑；进度按「已认 x / y 张」显示，只补没认过的。
 
 ![文字页](screenshots/02-文字页.jpg)
 
-搜索命中：多个词用空格分隔按 AND 匹配，每条结果显示命中词前后的一段原文并高亮关键词，而不是只给一张缩略图。
+搜索命中：多个词用空格分隔按 AND 匹配，每条结果显示命中词前后的一段原文并高亮，而不是只给一张缩略图。
 
 ![搜索 2026](screenshots/03-搜索2026.jpg)
 
-人物页：YuNet 找人脸、ArcFace R50 出 512 维特征、同一套阈值做增量聚类；只保留出现 ≥3 次的人。
+人物页：YuNet 找人脸、ArcFace R50 出 512 维特征、同一套阈值做增量聚类。
 
 ![人物页](screenshots/04-人物页.jpg)
 
@@ -35,19 +50,19 @@
 
 > 截图来自 Android 模拟器（1080×2400 / API 34），相册里是自动生成的演示素材，不含任何真实照片。
 
-## 能做什么
+## 功能
 
 | 功能 | 说明 |
 |---|---|
 | 时间轴浏览 | 年 / 月 / 日分组、网格与列表两种密度、原图与信息面板、视频首帧预览 |
 | 相似照片 | 9×8 dHash（64 位）分桶 + 汉明距离聚类，把连拍、重复保存、截图副本归到一组 |
-| 图中文字搜索 | 离线 OCR，结果持久化；支持多词 AND、命中片段裁切与高亮 |
+| 图中文字搜索 | 离线 OCR，结果持久化；多词 AND、命中片段裁切与高亮 |
 | 人脸找人 | 检测 → 512 维特征 → 增量聚类；人物命名、隐藏、按时间轴看某个人的照片 |
 | 实况照片 | 识别 Live Photo 配对，提供安卓 ↔ 苹果互转实验室 |
 | 空间治理 | 占用分析、缩略图缓存统计、按组清理、导出压缩、本地备份 zip |
 | 索引维护 | 冷启动直接读缓存（Mac ≈1.0 s），可一键清空缓存 / 重建索引 |
 
-## 架构
+## 技术架构
 
 ```
 lib/                     Flutter UI（桌面 + 移动共用）
@@ -55,7 +70,6 @@ lib/                     Flutter UI（桌面 + 移动共用）
 ├── main_mobile.dart     移动入口 → MobileShellApp
 ├── store.dart           索引与状态、引擎路径、增量扫描
 ├── views.dart           网格、详情、文字命中片段等组件
-├── similarity.dart      dHash 相似分组
 └── mobile/              移动端外壳：五个标签页、人脸、实况、媒体访问
 
 engine/                  C++ 本地引擎（macOS）
@@ -63,7 +77,6 @@ engine/                  C++ 本地引擎（macOS）
 ├── src/face.cpp         YuNet 检测 + ArcFace/SFace 特征
 ├── src/cluster.cpp      增量聚类与中心合并
 ├── src/ocr.mm           Vision OCR
-├── src/image.mm         解码 / 缩略图 / dHash 取像素
 └── src/store.cpp        SQLite 人脸索引
 
 android/                 Kotlin：FaceEngine（ONNX Runtime Android）、ML Kit 中文 OCR
@@ -71,7 +84,7 @@ ios/                     Swift：Vision 检测 + 识别、人脸/OCR 通道
 macos/                   Swift：窗口与引擎加载
 ```
 
-三端的分工：
+三端分工：
 
 | 能力 | macOS | Android | iOS |
 |---|---|---|---|
@@ -93,17 +106,9 @@ macos/                   Swift：窗口与引擎加载
 
 没有任何一步会把图片或特征发到网络：引擎不联网，移动端只申请相册读权限。
 
-## 安装
-
-到 [Releases](../../releases) 下载对应平台的包：
-
-- Android：`photo-index-android-arm64-v0.6.5.apk`（arm64-v8a，覆盖旧版用 `adb install -r -d`）
-- iOS：`photo-index-ios-v0.6.5-unsigned.ipa`（未签名，需自签或用 Xcode 侧载）
-- macOS：`photo-index-macos-v0.6.5.zip`（解压拖进「应用程序」；首次打开要右键 → 打开）
-
 ## 自己编译
 
-见 [BUILD.md](BUILD.md)：环境版本、引擎与 App 的编译顺序、三端打包命令、以及踩过的坑（AGP 8 的 `BuildConfig`、macOS `.app` 要手工补引擎、Gradle journal 锁、APK 版本号公式）。
+见 [BUILD.md](BUILD.md)：环境版本、引擎与 App 的编译顺序、三端打包命令，以及踩过的坑（AGP 8 的 `BuildConfig`、macOS `.app` 要手工补引擎、Gradle journal 锁、APK 版本号公式）。
 
 模型权重（`yunet.onnx`、`sface.onnx`、`w600k_r50.onnx`）和 ONNX Runtime 不打进仓库，先跑：
 
@@ -134,11 +139,11 @@ macos/                   Swift：窗口与引擎加载
 
 ## 已知限制
 
-- macOS 端只支持 Apple Silicon，且 `.app` 需要手工带上 `core/` 里的引擎与模型（见 BUILD.md）。
-- iOS 端只能读「照片」App 的相册，不能指任意目录。
+- macOS 端只支持 Apple Silicon；安装包未签名，首次启动要右键打开。
+- iOS 端只能读「照片」App 的相册，不能指任意目录；IPA 未签名，需要自签。
 - 人脸聚类是轻量的增量算法：人很多、角度跨度很大时会有合并错误，阈值在 `cluster.cpp` / `FaceEngine.kt` 里可调。
 - 安卓 release 包沿用 debug 签名，只适合自用分发，不能上架。
-- 移动端 OCR、安装包体积（≈215 MB 的 APK）主要来自 166 MB 的 ArcFace 模型。
+- 安装包体积（APK 215 MB）主要来自 166 MB 的 ArcFace 模型。
 
 ## 许可
 

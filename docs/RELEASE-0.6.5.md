@@ -32,7 +32,8 @@
 
 - `photo-index-android-arm64-v0.6.5.apk` —— arm64-v8a，覆盖旧版用 `adb install -r -d`（版本号 2011）
 - `photo-index-ios-v0.6.5-unsigned.ipa` —— 未签名，需自签或 Xcode 侧载
-- `photo-index-macos-v0.6.5.zip` —— 解压拖进「应用程序」，首次打开右键 → 打开
+- `photo-index-macos-v0.6.5.dmg` —— 打开后拖进「应用程序」，首次启动右键 → 打开（推荐）
+- `photo-index-macos-v0.6.5.zip` —— 解压后拖进「应用程序」，同上（备用）
 
 ## 已知问题
 
