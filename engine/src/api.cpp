@@ -46,8 +46,10 @@ inline float EnvFloat(const char* name, float dflt, float lo, float hi) {
 
 inline float ClusterSim() { return EnvFloat("PHOTOCORE_CLUSTER_SIM", 0.70f, 0.3f, 0.99f); }
 
-// 平均链接的“距离”阈值：0.70 = 相似度 0.30 才继续合并（更松 = 人更少、簇更大）。
-inline float ClusterCut() { return EnvFloat("PHOTOCORE_CLUSTER_CUT", 0.83f, 0.1f, 1.2f); }
+// 平均链接的“距离”阈值（1 - 余弦相似度）：0.45 = 相似度 0.55 以上才合并。
+// ArcFace R50 实测同一个人 0.89~0.96、不同人 0.08~0.30，取 0.45 两边都留足余量；
+// 早先默认 0.83（相似度 0.17）会把一屋子人并成一个人，是 bug 不是参数问题。
+inline float ClusterCut() { return EnvFloat("PHOTOCORE_CLUSTER_CUT", 0.45f, 0.1f, 1.2f); }
 
 // 余量扩张：没进种子的人，至少要有这么像才归队。
 inline float ClusterExpand() { return EnvFloat("PHOTOCORE_CLUSTER_EXPAND", 0.50f, 0.2f, 0.95f); }

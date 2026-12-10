@@ -10,7 +10,7 @@ struct ClusterParams {
   float min_sim = 0.796f;  // 仅保留以兼容旧调用
   int min_size = 3;        // 少于这么多张人脸的人物算噪声
   int merge_rounds = 4;    // 仅保留以兼容旧调用
-  float cut = 0.815f;      // 平均链接距离阈值（1 - 余弦相似度）
+  float cut = 0.45f;       // 平均链接距离阈值（1 - 余弦相似度），相似度 0.55 以上才合并
   float expand_thr = 0.50f;    // 余量扩张：最低相似度
   float expand_margin = 0.10f; // 余量扩张：要比第二近的簇高出多少
   int max_seed = 8000;     // 参与层次聚类的种子上限（超出按质量取前 N）
