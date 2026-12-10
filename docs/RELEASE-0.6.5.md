@@ -30,9 +30,9 @@
 
 ## 安装
 
-- `相册小帮手-android-v0.6.5-arm64.apk` —— arm64-v8a，覆盖旧版用 `adb install -r -d`（版本号 2011）
-- `相册小帮手-ios-0.6.5-unsigned.ipa` —— 未签名，需自签或 Xcode 侧载
-- `相册小帮手-macOS-0.6.5.zip` —— 解压拖进「应用程序」，首次打开右键 → 打开
+- `photo-index-android-arm64-v0.6.5.apk` —— arm64-v8a，覆盖旧版用 `adb install -r -d`（版本号 2011）
+- `photo-index-ios-v0.6.5-unsigned.ipa` —— 未签名，需自签或 Xcode 侧载
+- `photo-index-macos-v0.6.5.zip` —— 解压拖进「应用程序」，首次打开右键 → 打开
 
 ## 已知问题
 
