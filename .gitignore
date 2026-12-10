@@ -47,6 +47,9 @@ android/key.properties
 android/app/src/main/assets/models/*
 engine/models/*
 !engine/models/.gitkeep
+# YuNet 只有 227 KB、MIT 许可，直接入库，保证 clone 下来就能跑
+!engine/models/yunet.onnx
+!android/app/src/main/assets/models/yunet.onnx
 
 # 引擎第三方运行时（ONNX Runtime，34 MB）
 engine/third_party/
