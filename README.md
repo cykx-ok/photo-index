@@ -8,7 +8,7 @@
 
 | 平台 | 下载 | 大小 | 系统要求 |
 |---|---|---|---|
-| **macOS** | [photo-index-macos-v0.6.5.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [zip 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.zip) | 182 MB / 177 MB | macOS 13+，Apple Silicon（M1 及以后） |
+| **macOS** | [photo-index-macos-v0.6.5.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [zip 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.zip) | 216 MB / 211 MB | macOS 13+，Apple Silicon（M1 及以后） |
 | **Android** | [photo-index-android-arm64-v0.6.5.apk](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-android-arm64-v0.6.5.apk) | 215 MB | Android 8.0+，arm64 机型 |
 | **iOS** | [photo-index-ios-v0.6.5-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-ios-v0.6.5-unsigned.ipa) | 7.2 MB | iOS 15+，需自行签名 |
 
@@ -19,6 +19,12 @@
 3. **iOS** —— 未签名包，用 Xcode、Sideloadly 或 AltStore 签一次即可安装；也可以按 [BUILD.md](BUILD.md) 自己编。
 
 首次打开会申请相册读取权限，然后在你本机建索引：1 万张大约几分钟，之后冷启动 1 秒内可用。
+
+## 看 20 秒演示
+
+[![演示视频](screenshots/mac-01-照片页.jpg)](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-demo-macos-v0.6.5.mp4)
+
+点封面看视频（19 秒 / 0.7 MB）：照片时间轴 → 人物聚类 → 图中文字搜索 → 导出压缩。
 
 ## 三个最要命的问题
 

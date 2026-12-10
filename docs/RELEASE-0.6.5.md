@@ -34,6 +34,9 @@
 - `photo-index-ios-v0.6.5-unsigned.ipa` —— 未签名，需自签或 Xcode 侧载
 - `photo-index-macos-v0.6.5.dmg` —— 打开后拖进「应用程序」，首次启动右键 → 打开（推荐）
 - `photo-index-macos-v0.6.5.zip` —— 解压后拖进「应用程序」，同上（备用）
+- `photo-index-demo-macos-v0.6.5.mp4` —— 19 秒演示（照片时间轴 → 人物聚类 → 文字搜索 → 导出压缩）
+
+> 2026-12-10 追加：macOS 的 dmg / zip 已重新打包（216 MB / 211 MB）。这一版修掉桌面端人脸聚类阈值写错（0.83 → 0.45）导致「所有人在人物页被并成一个人」的问题，并把 512 维的 ArcFace R50 一并打进包里。版本号保持不变，细节见 [FIX-cluster-cut.md](FIX-cluster-cut.md)。
 
 ## 已知问题
 
