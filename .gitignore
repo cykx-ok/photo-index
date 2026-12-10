@@ -1,0 +1,60 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.history
+.swiftpm/
+
+# IntelliJ / 编辑器
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Flutter/Dart/Pub
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+app.*.symbols
+app.*.map.json
+.widget_preview/
+
+# Android Studio 构建产物
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# 依赖与本地配置
+ios/Pods/
+macos/Pods/
+ios/Flutter/ephemeral/
+macos/Flutter/ephemeral/
+android/.gradle/
+android/local.properties
+android/key.properties
+
+# 模型权重：体积大或许可受限，不入库，用 scripts/fetch-models.sh 下载
+*.onnx
+android/app/src/main/assets/models/*
+engine/models/*
+!engine/models/.gitkeep
+
+# 引擎第三方运行时（ONNX Runtime，34 MB）
+engine/third_party/
+engine/build/
+
+# 构建产物与发布包
+*.apk
+*.ipa
+*.zip
+*.dylib
+*.so

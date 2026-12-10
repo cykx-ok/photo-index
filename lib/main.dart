@@ -1,0 +1,1183 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'jobs.dart';
+import 'scanner.dart';
+import 'store.dart';
+import 'views.dart';
+
+void main() => runApp(const PhotoIndexApp());
+
+class PhotoIndexApp extends StatelessWidget {
+  const PhotoIndexApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) => MaterialApp(
+      title: '相册小帮手',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF5B6BFF)), useMaterial3: true),
+      darkTheme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF8E9BFF), brightness: Brightness.dark), useMaterial3: true),
+      themeMode: switch (appState.themeMode) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      },
+      home: const _Shell(),
+      ),
+    );
+  }
+}
+
+final jobs = JobManager(File('${EnginePaths.supportDir}/jobs.json'));
+final appState = AppState(jobs);
+
+class _Shell extends StatefulWidget {
+  const _Shell();
+
+  @override
+  State<_Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<_Shell> with WidgetsBindingObserver {
+  final _search = TextEditingController();
+
+  /// 按天视图：滚到哪天显示在日期胶囊上，点胶囊打开日历跳过去。
+  final GlobalKey<DaysViewState> _daysKey = GlobalKey<DaysViewState>();
+  final ValueNotifier<DateTime?> _currentDay = ValueNotifier<DateTime?>(null);
+
+  @override
+  void initState() {
+    super.initState();
+    // 主界面跟着数据和任务状态重绘。home 是常量，不会因为上层重建而刷新，
+    // 所以必须在这里自己监听，否则会一直停在启动时的那一帧。
+    WidgetsBinding.instance.addObserver(this);
+    appState.addListener(_rebuild);
+    jobs.addListener(_rebuild);
+    appState.load().then((_) {
+      // 已有相似度结果：在后台把重复/连拍分组准备好
+      if (appState.similarity.hashes.length > 1) appState.refreshDuplicates();
+      _maybeShowSetup();
+    });
+  }
+
+  void _rebuild() {
+    if (!mounted) return;
+    setState(() {});
+    _maybeShowSetup();
+  }
+
+  /// 每个会话最多问一次：默认四项准备任务都没开，先问要不要后台跑。
+  bool _setupShown = false;
+
+  void _maybeShowSetup() {
+    if (_setupShown || !mounted) return;
+    if (!appState.loaded || appState.files.isEmpty) return;
+    // 用户勾过「下次不要提醒」就不再打扰
+    if (!appState.setupPrompt) return;
+    final pending = [JobKind.thumbs, JobKind.face, JobKind.similarity, JobKind.ocr]
+        .where((k) => appState.jobs[k].state == JobState.idle)
+        .toList();
+    if (pending.isEmpty) return;
+    _setupShown = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final result = await showDialog<_SetupResult>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _SetupDialog(pending: pending),
+      );
+      if (result == null) return;
+      if (result.noRemind) appState.setSetupPrompt(false);
+      if (result.kinds.isNotEmpty) unawaited(appState.runSetupQueue(result.kinds));
+    });
+  }
+
+  /// Cmd+Q / 关闭窗口 / 活动监视器里退出：先把还在跑的引擎收掉再走，
+  /// 不要出现「应用已经没了、photocore 还在后台烧 CPU」。
+  @override
+  Future<ui.AppExitResponse> didRequestAppExit() async {
+    await appState.shutdownWorkers();
+    return ui.AppExitResponse.exit;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 兜底：进程被系统直接 detached 时也收一遍
+    if (state == AppLifecycleState.detached) unawaited(appState.shutdownWorkers());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(appState.shutdownWorkers());
+    appState.removeListener(_rebuild);
+    jobs.removeListener(_rebuild);
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _open(MediaFile f) {
+    Navigator.of(context).push(PageRouteBuilder<void>(
+      opaque: false,
+      barrierColor: Colors.black,
+      pageBuilder: (_, _, _) => BigPicture(item: f),
+      transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
+    ));
+  }
+
+  Future<void> _playMotion(MediaFile item) async {
+    try {
+      final bytes = await File(item.fullPath).readAsBytes();
+      var start = -1;
+      for (var i = 0; i < bytes.length - 8; i++) {
+        if (bytes[i + 4] == 0x66 && bytes[i + 5] == 0x74 && bytes[i + 6] == 0x79 && bytes[i + 7] == 0x70) {
+          start = i;
+          break;
+        }
+      }
+      if (start < 0) {
+        _toast('这张照片里没有找到实况视频');
+        return;
+      }
+      final dir = await Directory.systemTemp.createTemp('album_motion_');
+      final video = File('${dir.path}/实况.mp4');
+      await video.writeAsBytes(bytes.sublist(start), flush: true);
+      await Process.run('open', [video.path]);
+    } catch (e) {
+      _toast('播放失败：$e');
+    }
+  }
+
+  void _toast(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating, width: 360));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 索引读完之前显示启动页（通常不到 1 秒）
+    if (!appState.loaded) return const _Splash();
+    // 还没有索引（第一次使用，或刚清空缓存）：显示引导页
+    final needSetup = appState.root.isEmpty || appState.files.isEmpty;
+    if (needSetup) return const _Welcome();
+
+    return Scaffold(
+      body: Column(children: [
+        // 有任务在运行时，顶部显示一条细细的进度线
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          height: jobs.anyRunning ? 3 : 0,
+          child: jobs.anyRunning ? const LinearProgressIndicator(minHeight: 3) : null,
+        ),
+        Expanded(
+          child: Row(children: [
+            _Sidebar(),
+            Expanded(
+              child: Column(children: [
+                _Header(controller: _search),
+                Expanded(child: _body()),
+              ]),
+            ),
+            if (appState.selectedPath != null) _Inspector(onOpen: _open, onPlayMotion: _playMotion, onToast: _toast),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _body() {
+    final visible = appState.visible;
+    final onSelect = (MediaFile f) => appState.select(f.fullPath);
+    return switch (appState.section) {
+      Section.photos => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _photosToolbar(context),
+          Expanded(
+            child: appState.byDay
+                ? DaysView(
+                    key: _daysKey,
+                    files: visible,
+                    selectedPath: appState.selectedPath,
+                    onSelect: onSelect,
+                    onOpen: _open,
+                    currentDay: _currentDay,
+                  )
+                : PhotoGrid(
+                    files: visible,
+                    selectedPath: appState.selectedPath,
+                    onSelect: onSelect,
+                    onOpen: _open,
+                    showDate: true),
+          ),
+        ]),
+      Section.people => PeopleView(state: appState, onOpen: _open),
+      Section.similar => SimilarView(state: appState, onOpen: _open),
+      Section.text => TextView(state: appState, onOpen: _open),
+      Section.export => ExportView(state: appState, onToast: _toast),
+      Section.lab => LabView(state: appState, onToast: _toast),
+      Section.tasks => const _TasksView(),
+      Section.settings => SettingsView(state: appState, onToast: _toast),
+    };
+  }
+
+  /// 照片页顶部：左边按类型筛（全部/照片/视频/实况，带数量），右边切视图（平铺/按天）。
+  Widget _photosToolbar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final state = appState;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            segments: [
+              ButtonSegment(value: 'all', label: Text('全部 ${fmt(state.files.length)}')),
+              ButtonSegment(value: 'image', label: Text('照片 ${fmt(state.imageCount)}')),
+              ButtonSegment(value: 'video', label: Text('视频 ${fmt(state.videoCount)}')),
+              ButtonSegment(value: 'motion', label: Text('实况 ${fmt(state.motionCount)}')),
+            ],
+            selected: {state.photoKind},
+            onSelectionChanged: (v) => state.setPhotoKind(v.first),
+          ),
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            segments: const [
+              ButtonSegment(value: true, icon: Icon(Icons.calendar_view_day_rounded, size: 16), label: Text('按天')),
+              ButtonSegment(value: false, icon: Icon(Icons.grid_view_rounded, size: 16), label: Text('平铺')),
+            ],
+            selected: {state.byDay},
+            onSelectionChanged: (v) => state.setByDay(v.first),
+          ),
+          if (state.byDay)
+            ValueListenableBuilder<DateTime?>(
+              valueListenable: _currentDay,
+              builder: (context, d, _) => Tooltip(
+                message: '打开日历，直接跳到某一天',
+                child: OutlinedButton.icon(
+                  key: const ValueKey('date-pill'),
+                  onPressed: () => _daysKey.currentState?.pickDate(),
+                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                  icon: const Icon(Icons.event_outlined, size: 16),
+                  label: Text(d == null ? '跳到日期' : '${d.year}年${d.month}月${d.day}日'),
+                ),
+              ),
+            ),
+          if (state.photoKind == 'motion' && state.motionCount > 0)
+            Text('安卓 ${fmt(state.motionAndroidCount)} · 苹果 ${fmt(state.motionIosCount)}',
+                style: TextStyle(color: scheme.outline, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+}
+
+// ---------------------------------------------------------------- 启动页
+
+class _Splash extends StatelessWidget {
+  const _Splash();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      body: Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.photo_library_rounded, size: 56, color: scheme.primary),
+          const SizedBox(height: 16),
+          Text('正在打开索引…', style: TextStyle(color: scheme.outline, fontSize: 14)),
+        ]),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- 首次使用
+
+class _Welcome extends StatefulWidget {
+  const _Welcome();
+
+  @override
+  State<_Welcome> createState() => _WelcomeState();
+}
+
+class _WelcomeState extends State<_Welcome> {
+  late final _controller = TextEditingController(text: appState.root.isNotEmpty ? appState.root : '${EnginePaths.home}/Pictures/相册');
+  bool _checking = false;
+  String _hint = '';
+
+  Future<void> _start() async {
+    final path = _controller.text.trim();
+    setState(() { _checking = true; _hint = ''; });
+    if (!Directory(path).existsSync()) {
+      setState(() { _checking = false; _hint = '找不到这个文件夹，请检查路径'; });
+      return;
+    }
+    await appState.setRoot(path);
+    await jobs.start(JobKind.scan);
+    if (mounted && appState.files.isEmpty && jobs[JobKind.scan].state == JobState.done) {
+      setState(() { _checking = false; _hint = '这个文件夹里没有找到照片或视频，请换一个文件夹'; });
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final job = jobs[JobKind.scan];
+    final scanning = job.isBusy;
+    return Scaffold(
+      body: Center(
+        child: SizedBox(
+          width: 520,
+          child: Padding(
+            padding: const EdgeInsets.all(40),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [scheme.primary, scheme.tertiary], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: const Icon(Icons.photo_library_rounded, size: 44, color: Colors.white),
+              ),
+              const SizedBox(height: 28),
+              Text('相册小帮手', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              Text(
+                  appState.root.isEmpty
+                      ? '只读取照片，不修改原图。识别实况、按人物分组、搜索图片里的文字。第一次需要为照片建立索引，之后打开就能直接用。'
+                      : '索引已清空。重新扫描后会再建一份索引，照片原图不受影响。',
+                  style: TextStyle(color: scheme.outline, fontSize: 15, height: 1.5)),
+              const SizedBox(height: 32),
+              ListenableBuilder(
+                listenable: job,
+                builder: (context, _) => scanning
+                    ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(job.note, style: const TextStyle(fontSize: 14)),
+                        const SizedBox(height: 10),
+                        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: job.progress, minHeight: 6)),
+                        const SizedBox(height: 8),
+                        Text('${fmt(job.done)} / ${fmt(job.total)}', style: TextStyle(color: scheme.outline, fontSize: 13)),
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: job.isRunning
+                              ? TextButton.icon(onPressed: () => jobs.pause(JobKind.scan), icon: const Icon(Icons.pause_rounded, size: 18), label: const Text('暂停'))
+                              : FilledButton.icon(onPressed: () => jobs.start(JobKind.scan), icon: const Icon(Icons.play_arrow_rounded, size: 18), label: const Text('继续扫描')),
+                        ),
+                      ])
+                    : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        TextField(
+                          controller: _controller,
+                          enabled: !_checking,
+                          decoration: InputDecoration(
+                            labelText: '照片所在的文件夹',
+                            prefixIcon: const Icon(Icons.folder_open_rounded),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                        if (_hint.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_hint, style: TextStyle(color: scheme.error, fontSize: 13))),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _checking ? null : _start,
+                          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+                          icon: const Icon(Icons.search_rounded),
+                          label: const Text('开始扫描', style: TextStyle(fontSize: 16)),
+                        ),
+                      ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- 侧栏
+
+class _Sidebar extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    // 用 ocrCount（settings 里记的数），这样没进过「图中文字」也有徽标
+    final withText = appState.ocrCount;
+    Widget item(Section section, IconData icon, String label, String? badge) {
+      final selected = appState.section == section;
+      final job = switch (section) {
+        Section.people => jobs[JobKind.face],
+        Section.similar => jobs[JobKind.similarity],
+        Section.text => jobs[JobKind.ocr],
+        Section.export => jobs[JobKind.export],
+        Section.lab => null,
+        Section.tasks => null,
+        _ => null,
+      };
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+        // ListTile 的水波纹要画在最近的 Material 上；侧栏外层是带底色的 Container，
+        // 中间没有 Material 会看不到选中/点击反馈（debug 下还会抛断言）。
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+          dense: true,
+          selected: selected,
+          selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.55),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+          leading: Icon(icon, size: 20, color: selected ? scheme.primary : scheme.onSurfaceVariant),
+          title: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+          trailing: job?.isRunning == true
+              ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2))
+              : job?.state == JobState.paused
+                  ? Tooltip(message: '已暂停', child: Icon(Icons.pause_circle_rounded, size: 15, color: scheme.outline))
+                  : job?.state == JobState.error
+                      ? Tooltip(message: '出错了，到任务中心重试', child: Icon(Icons.error_outline_rounded, size: 15, color: scheme.error))
+                      : (badge == null ? null : Text(badge, style: TextStyle(color: scheme.outline, fontSize: 12))),
+          onTap: () => appState.goTo(section),
+          ),
+        ),
+      );
+    }
+
+    Widget header(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(26, 18, 20, 4),
+          child: Text(text, style: TextStyle(color: scheme.outline, fontSize: 12, fontWeight: FontWeight.w600)),
+        );
+
+    return Container(
+      width: 212,
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 18, 16, 6),
+            child: Text('相册小帮手', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+          ),
+          Expanded(
+            child: ListView(padding: const EdgeInsets.only(bottom: 12), children: [
+              // 「照片 / 按天 / 实况」合并成一个「照片」页，里面的按钮区分类型和视图
+              item(Section.photos, Icons.grid_view_rounded, '照片', fmt(appState.files.length)),
+              header('智能整理'),
+              item(Section.people, Icons.face_rounded, '人物', null),
+              item(Section.similar, Icons.photo_library_outlined, '相似', null),
+              item(Section.text, Icons.text_fields_rounded, '图中文字', withText > 0 ? fmt(withText) : null),
+              header('备份与迁移'),
+              item(Section.export, Icons.cloud_upload_outlined, '导出与备份', null),
+              header('实验室'),
+              item(Section.lab, Icons.science_rounded, '实况互转', null),
+              header('其他'),
+              item(Section.tasks, Icons.pending_actions_rounded, '任务', null),
+              item(Section.settings, Icons.settings_outlined, '设置', null),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 12, 12),
+            child: Row(children: [
+              Icon(Icons.folder_open_rounded, size: 16, color: scheme.outline),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  appState.root.isEmpty ? '未选择文件夹' : appState.root.split('/').last,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: scheme.outline, fontSize: 12),
+                ),
+              ),
+              IconButton(
+                tooltip: '更换照片文件夹',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _changeFolder(context),
+                icon: Icon(Icons.more_horiz_rounded, size: 18, color: scheme.outline),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _changeFolder(BuildContext context) async {
+    final controller = TextEditingController(text: appState.root);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('照片所在的文件夹'),
+        content: TextField(controller: controller, autofocus: true, decoration: const InputDecoration(hintText: '/Users/你/Pictures/相册')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, controller.text), child: const Text('扫描')),
+        ],
+      ),
+    );
+    final path = result?.trim() ?? '';
+    if (path.isEmpty) return;
+    if (!Directory(path).existsSync()) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('找不到文件夹：$path'), behavior: SnackBarBehavior.floating));
+      return;
+    }
+    await appState.setRoot(path);
+    await jobs.start(JobKind.scan);
+  }
+}
+
+// ---------------------------------------------------------------- 顶栏
+
+class _Header extends StatefulWidget {
+  final TextEditingController controller;
+  const _Header({required this.controller});
+
+  @override
+  State<_Header> createState() => _HeaderState();
+}
+
+class _HeaderState extends State<_Header> {
+  Timer? _debounce;
+
+  /// 每敲一个字母都立刻重算 1.8 万张照片的筛选会掉帧，连第一个字符
+  /// 都可能被吞掉（用户看到的就是“输入的第一个字不见了”）。
+  /// 这里先本地回显，停手 120ms 再真正过滤。
+  void _onQueryChanged(String v) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 120), () => appState.query = v);
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  /// 相似页的顶部计数：选了某张照片显示相似张数，否则显示重复/连拍组数。
+  String _similarCountText() {
+    final t = appState.similarTarget;
+    if (t != null) {
+      final f = appState.byPath(t);
+      if (f != null) return '与这张相似 ${fmt(appState.similarTo(f).length)} 张';
+    }
+    final n = appState.duplicateGroups.length;
+    return n == 0 ? '还没有结果' : '${fmt(n)} 组重复和连拍';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final scheme = Theme.of(context).colorScheme;
+    final titles = {
+      Section.photos: '照片',
+      Section.people: '人物',
+      Section.similar: '相似照片',
+      Section.text: '图中文字',
+      Section.export: '导出与备份',
+      Section.lab: '实验室',
+      Section.tasks: '任务',
+      Section.settings: '设置',
+    };
+    final searchable = const [Section.photos, Section.text].contains(appState.section);
+
+    Widget _ellipsis(String text, Color color, double size) => Text(text,
+        style: TextStyle(color: color, fontSize: size), maxLines: 1, overflow: TextOverflow.ellipsis);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+      child: Row(children: [
+        // 标题 + 计数占左边的弹性区域：窗口窄时省略，而不是把搜索框挤出去
+        Expanded(
+          child: Row(children: [
+            Text(titles[appState.section]!, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(width: 14),
+            if (appState.section == Section.people)
+              Flexible(
+                  child: _ellipsis('${fmt(appState.clusters.length)} 位人物', scheme.outline, 13))
+            else if (appState.section == Section.similar)
+              Flexible(child: _ellipsis(_similarCountText(), scheme.outline, 13))
+            else if (appState.section == Section.photos) ...[
+              Text('${fmt(appState.visible.length)} 项', style: TextStyle(color: scheme.outline, fontSize: 13)),
+              const SizedBox(width: 10),
+              Flexible(child: _ellipsis('照片 ${fmt(appState.imageCount)} · 视频 ${fmt(appState.videoCount)} · 实况 ${fmt(appState.motionCount)}', scheme.outline, 13)),
+            ] else if (!const [Section.tasks, Section.settings, Section.lab].contains(appState.section))
+              Flexible(child: _ellipsis('${fmt(appState.visible.length)} 张', scheme.outline, 13)),
+          ]),
+        ),
+        const SizedBox(width: 12),
+        if (searchable)
+          SizedBox(
+            width: 300,
+            child: TextField(
+              controller: controller,
+              onChanged: _onQueryChanged,
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: '搜索文件名、日期、设备…',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                    tooltip: appState.searchInImageText ? '不再搜索图中文字' : '同时搜索图片里的文字',
+                    isSelected: appState.searchInImageText,
+                    onPressed: () => appState.searchInImageText = !appState.searchInImageText,
+                    icon: const Icon(Icons.text_fields_rounded, size: 18),
+                  ),
+                  if (controller.text.isNotEmpty)
+                    IconButton(tooltip: '清除', onPressed: () { controller.clear(); appState.query = ''; }, icon: const Icon(Icons.close_rounded, size: 18)),
+                ]),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                filled: true,
+                fillColor: scheme.surfaceContainerHigh,
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- 任务中心
+
+class _TasksView extends StatefulWidget {
+  const _TasksView();
+
+  @override
+  State<_TasksView> createState() => _TasksViewState();
+}
+
+class _TasksViewState extends State<_TasksView> {
+  Timer? _timer;
+  int _rss = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _rss = ProcessInfo.currentRss;
+    // 每 2 秒刷新一次内存占用和速度
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (mounted) setState(() => _rss = ProcessInfo.currentRss);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final icons = {
+      JobKind.scan: Icons.folder_open_rounded,
+      JobKind.face: Icons.face_rounded,
+      JobKind.similarity: Icons.photo_library_outlined,
+      JobKind.ocr: Icons.text_fields_rounded,
+      JobKind.thumbs: Icons.photo_size_select_large_rounded,
+    };
+    final running = JobKind.values.where((k) => jobs[k].isRunning).toList();
+    // 正在处理的那张图：取第一个有“当前文件”的运行中任务
+    final active = running.where((k) => jobs[k].current != null).toList();
+    final speed = running.fold<double>(0, (s, k) => s + (jobs[k].rate ?? 0));
+
+    return ListenableBuilder(
+      listenable: jobs,
+      builder: (context, _) => ListView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        children: [
+          Row(children: [
+            const Expanded(
+              child: Text('所有耗时的工作都在后台进行，可以随时暂停。关掉应用也不会丢失进度。',
+                  style: TextStyle(fontSize: 13)),
+            ),
+            if (running.isNotEmpty) ...[
+              const SizedBox(width: 12),
+              Text('内存 ${fmtBytes(_rss)}', style: TextStyle(color: scheme.outline, fontSize: 13)),
+            ],
+            const SizedBox(width: 12),
+            ListenableBuilder(
+              listenable: jobs[JobKind.scan],
+              builder: (_, _) => TextButton.icon(
+                onPressed: jobs[JobKind.scan].isRunning ? null : appState.checkForNewPhotos,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(jobs[JobKind.scan].isRunning ? '正在检查…' : '检查新增照片'),
+              ),
+            ),
+          ]),
+          // 开关单独一行，放在说明文字下面，避免挤在一行里互相遮挡
+          Row(children: [
+            SizedBox(
+              height: 32,
+              child: Switch(
+                value: appState.autoAnalyze,
+                activeTrackColor: scheme.primary,
+                onChanged: appState.setAutoAnalyze,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text('扫描后自动开始分析', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+          ]),
+
+          // 正在处理：让用户看到软件此刻在做什么，而不是只看到一个进度条
+          if (running.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            for (final k in active.take(1))
+              _LiveCard(job: jobs[k], speed: speed, icon: icons[k]!),
+          ],
+
+          const SizedBox(height: 12),
+          for (final kind in JobKind.values)
+            ListenableBuilder(
+              listenable: jobs[kind],
+              builder: (context, _) {
+                final job = jobs[kind];
+                final isRunning = job.isRunning;
+                final paused = job.state == JobState.paused;
+                final done = job.state == JobState.done;
+                final errored = job.state == JobState.error;
+                final idle = job.state == JobState.idle;
+                final remaining = job.remaining;
+                final rate = job.rate;
+                final elapsed = job.elapsed;
+                final stats = <String>[
+                  // 增量检查只处理变动的文件，完成后显示总数而不是“3778 / 18893”这种像没做完的样子
+                  if (job.total > 0 && done && job.done != job.total) '${fmt(job.total)} 张',
+                  if (job.total > 0 && (isRunning || paused || (done && job.done == job.total)))
+                    '${fmt(job.done)} / ${fmt(job.total)}',
+                  if (rate != null) '${rate.toStringAsFixed(rate >= 10 ? 0 : 1)} 张/秒',
+                  if (remaining != null) '剩余约 ${Job.formatDuration(remaining)}',
+                  if (isRunning && elapsed != null && elapsed.inSeconds >= 1) '已用 ${Job.formatDuration(elapsed)}',
+                  // 实时占用：让用户知道现在到底吃多少 CPU / 内存
+                  if (isRunning && job.usageText.isNotEmpty) job.usageText,
+                ];
+                return Container(
+                  // 给每张任务卡一个稳定 key，方便自动化逐卡点验（不影响界面）
+                  key: ValueKey('jobcard-${kind.name}'),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(color: scheme.surfaceContainerLow, borderRadius: BorderRadius.circular(16)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      SizedBox(
+                        width: 46,
+                        height: 46,
+                        child: isRunning
+                            ? CircularProgressIndicator(value: job.progress, strokeWidth: 4, backgroundColor: scheme.surfaceContainerHighest)
+                            : Container(
+                                decoration: BoxDecoration(
+                                  color: done
+                                      ? scheme.primaryContainer
+                                      : paused
+                                          ? scheme.tertiaryContainer
+                                          : scheme.surfaceContainerHighest,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(done ? Icons.check_rounded : icons[kind], color: done ? scheme.onPrimaryContainer : scheme.onSurfaceVariant),
+                              ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Row(children: [
+                            Text(job.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                            const SizedBox(width: 10),
+                            // 进度/速度/剩余时间拼起来很长，窄窗口下会把这一行撑爆（右侧被截掉），
+                            // 所以要占满剩余宽度并省略，而不是让它自由撑开。
+                            if (stats.isNotEmpty)
+                              Expanded(
+                                child: Text(stats.join('  ·  '),
+                                    style: TextStyle(color: scheme.outline, fontSize: 13),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis),
+                              ),
+                          ]),
+                          const SizedBox(height: 4),
+                          Text(job.note.isNotEmpty ? job.note : job.summary,
+                              style: TextStyle(color: errored ? scheme.error : scheme.outline, fontSize: 13)),
+                        ]),
+                      ),
+                      const SizedBox(width: 12),
+                      if (isRunning)
+                        OutlinedButton.icon(onPressed: () => jobs.pause(kind), icon: const Icon(Icons.pause_rounded, size: 18), label: const Text('暂停'))
+                      else if (errored)
+                        FilledButton.icon(onPressed: () => jobs.start(kind), icon: const Icon(Icons.refresh_rounded, size: 18), label: const Text('重试'))
+                      else if (paused)
+                        FilledButton.icon(onPressed: () => jobs.start(kind), icon: const Icon(Icons.play_arrow_rounded, size: 18), label: const Text('继续'))
+                      else if (idle)
+                        FilledButton.tonal(onPressed: () => jobs.start(kind), child: const Text('开始'))
+                      else if (done)
+                        TextButton(onPressed: () => jobs.start(kind), child: const Text('重新运行')),
+                    ]),
+                    if (isRunning && job.total > 0) ...[
+                      const SizedBox(height: 14),
+                      ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: job.progress, minHeight: 6)),
+                    ],
+                    if (isRunning && job.current != null) ...[
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        _MiniThumb(path: job.current!),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(job.current!.split('/').last, style: TextStyle(color: scheme.outline, fontSize: 12), overflow: TextOverflow.ellipsis)),
+                      ]),
+                    ],
+                    if (job.recent.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Wrap(spacing: 6, runSpacing: 6, children: [
+                        for (final r in job.recent)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(8)),
+                            child: Text(r, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                          ),
+                      ]),
+                    ],
+                  ]),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 正在处理的缩略图
+class _MiniThumb extends StatelessWidget {
+  final String path;
+  const _MiniThumb({required this.path});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Image.file(File(path), fit: BoxFit.cover, cacheWidth: 88,
+            errorBuilder: (_, _, _) => ColoredBox(color: scheme.surfaceContainerHighest, child: Icon(Icons.image_not_supported_outlined, size: 18, color: scheme.outline))),
+      ),
+    );
+  }
+}
+
+/// 顶部“正在处理”卡片：当前照片、总速度、内存
+class _LiveCard extends StatelessWidget {
+  final Job job;
+  final double speed;
+  final IconData icon;
+  const _LiveCard({required this.job, required this.speed, required this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final path = job.current;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: [scheme.primaryContainer, scheme.tertiaryContainer], begin: Alignment.topLeft, end: Alignment.bottomRight),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(children: [
+        if (path != null)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 96,
+              height: 96,
+              child: Image.file(File(path), fit: BoxFit.cover, cacheWidth: 192,
+                  errorBuilder: (_, _, _) => ColoredBox(color: scheme.surfaceContainerHighest, child: Icon(Icons.image_not_supported_outlined, color: scheme.outline))),
+            ),
+          ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(icon, size: 18, color: scheme.onPrimaryContainer),
+              const SizedBox(width: 8),
+              Text(job.title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: scheme.onPrimaryContainer)),
+              const Spacer(),
+              if (job.total > 0)
+                Text('${(job.progress * 100).round()}%', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: scheme.onPrimaryContainer)),
+            ]),
+            const SizedBox(height: 6),
+            Text(path == null ? job.note : path.split('/').last,
+                style: TextStyle(fontSize: 13, color: scheme.onPrimaryContainer.withValues(alpha: 0.8)),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 10),
+            Row(children: [
+              if (speed > 0) _pill(context, '${speed.toStringAsFixed(speed >= 10 ? 0 : 1)} 张/秒'),
+              if (job.remaining != null) _pill(context, '剩余约 ${Job.formatDuration(job.remaining!)}'),
+              if (job.total > 0) _pill(context, '${fmt(job.done)} / ${fmt(job.total)}'),
+            ]),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: job.progress, minHeight: 6, color: scheme.primary, backgroundColor: scheme.surfaceContainerHighest),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _pill(BuildContext context, String text) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(color: scheme.surface.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(12)),
+        child: Text(text, style: TextStyle(fontSize: 12, color: scheme.onSurface)),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- 右侧信息面板
+
+/// 视频时长（信息面板用中文说法，网格里用 0:12 这种紧凑写法）
+String _videoDurationText(int ms) {
+  final total = (ms / 1000).round();
+  final h = total ~/ 3600;
+  final m = (total % 3600) ~/ 60;
+  final sec = total % 60;
+  return h > 0 ? '$h 小时 $m 分 $sec 秒' : (m > 0 ? '$m 分 $sec 秒' : '$sec 秒');
+}
+
+class _Inspector extends StatelessWidget {
+  final void Function(MediaFile) onOpen;
+  final void Function(MediaFile) onPlayMotion;
+  final void Function(String) onToast;
+  const _Inspector({required this.onOpen, required this.onPlayMotion, required this.onToast});
+
+  @override
+  Widget build(BuildContext context) {
+    final item = appState.byPath(appState.selectedPath!);
+    if (item == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    Widget row(String label, String value, {String? hint}) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: TextStyle(color: scheme.outline, fontSize: 12)),
+            const SizedBox(height: 2),
+            Text(value.isEmpty ? '—' : value, style: const TextStyle(fontSize: 14)),
+            if (hint != null) Text(hint, style: TextStyle(color: scheme.outline, fontSize: 11)),
+          ]),
+        );
+    final sourceName = switch (item.dateSource) { 'exif' => '拍摄信息', 'filename' => '文件名', _ => '文件修改时间' };
+    final text = appState.ocr[item.fullPath] ?? '';
+    final similarityReady = appState.jobs[JobKind.similarity].state == JobState.done;
+
+    return Container(
+      width: 300,
+      decoration: BoxDecoration(color: scheme.surfaceContainerLow, border: Border(left: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.4)))),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Text('照片信息', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const Spacer(),
+            IconButton(tooltip: '关闭', visualDensity: VisualDensity.compact, onPressed: () => appState.select(null), icon: const Icon(Icons.close_rounded, size: 18)),
+          ]),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: GestureDetector(
+              onTap: () => onOpen(item),
+              child: AspectRatio(
+                aspectRatio: 1,
+                child: item.isVideo
+                    ? const ColoredBox(color: Colors.black26, child: Icon(Icons.play_arrow_rounded, size: 48))
+                    : Image.file(File(item.fullPath), fit: BoxFit.cover, cacheWidth: 600,
+                        errorBuilder: (_, _, _) => const ColoredBox(color: Colors.black12, child: Icon(Icons.broken_image_outlined, size: 48))),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          row('文件名', item.name),
+          row('时间', dayTitle(item.effectiveDate)),
+          row('时间来源', sourceName),
+          if (item.make != null || item.model != null)
+            row('设备', '${item.make ?? ''} ${item.model ?? ''}'.trim(), hint: item.lens ?? ''),
+          if (item.fNumber != null || item.exposureSec != null || item.iso != null || item.focalMm != null)
+            row('拍摄参数', [
+              if (item.focalMm != null) '${item.focalMm!.toStringAsFixed(item.focalMm! < 10 ? 1 : 0)}mm',
+              if (item.fNumber != null) 'f/${item.fNumber!.toStringAsFixed(item.fNumber! < 10 ? 1 : 0)}',
+              if (item.exposureSec != null)
+                item.exposureSec! >= 1 ? '${item.exposureSec!.toStringAsFixed(1)}s' : '1/${(1 / item.exposureSec!).round()}s',
+              if (item.iso != null) 'ISO ${item.iso}',
+            ].join('  ·  ')),
+          if (item.width > 0) row('尺寸', '${item.width} × ${item.height}'),
+          if (item.isVideo && AppState.durationOf(item.fullPath) != null)
+            row('时长', _videoDurationText(AppState.durationOf(item.fullPath)!)),
+          row('占用磁盘', item.sizeText),
+          if (item.width > 0)
+            row('解码后内存', fmtBytes(item.width * item.height * 4),
+                hint: '按 8 位色深估算：编辑或预览时要占用这么多内存'),
+          row('格式', '${item.suffix.replaceFirst('.', '').toUpperCase()}${item.isVideo ? ' 视频' : ''}'),
+          if (item.isMotion) ...[
+            row('实况', '${item.motionPlatform == 'iOS' ? '苹果实况' : '安卓实况'}（${item.motionVendor}）'),
+            FilledButton.tonalIcon(onPressed: () => onPlayMotion(item), icon: const Icon(Icons.play_arrow_rounded, size: 18), label: const Text('播放实况视频')),
+            const SizedBox(height: 12),
+          ],
+          if (item.gpsLat != null && item.gpsLon != null) ...[
+            Row(children: [
+              Text('拍摄地点', style: TextStyle(color: scheme.outline, fontSize: 12)),
+              const SizedBox(width: 6),
+              Expanded(child: Text('${item.gpsLat!.toStringAsFixed(4)}, ${item.gpsLon!.toStringAsFixed(4)}',
+                  style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis)),
+              TextButton.icon(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () => Process.run('open', ['https://maps.apple.com/?ll=${item.gpsLat},${item.gpsLon}&q=${item.gpsLat},${item.gpsLon}']),
+                icon: const Icon(Icons.place_outlined, size: 15),
+                label: const Text('在「地图」中查看', style: TextStyle(fontSize: 12)),
+              ),
+            ]),
+            const SizedBox(height: 8),
+          ],
+          const Divider(),
+          Row(children: [
+            Text('文件位置', style: TextStyle(color: scheme.outline, fontSize: 12)),
+            const Spacer(),
+            IconButton(
+              tooltip: '复制完整路径',
+              visualDensity: VisualDensity.compact,
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: item.fullPath));
+                onToast('已复制文件路径');
+              },
+              icon: const Icon(Icons.copy_rounded, size: 15),
+            ),
+          ]),
+          SelectableText(item.fullPath, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.4)),
+          const SizedBox(height: 12),
+          if (text.isNotEmpty) ...[
+            const Divider(),
+            Text('图中的文字', style: TextStyle(color: scheme.outline, fontSize: 12)),
+            const SizedBox(height: 4),
+            SelectableText(text, style: const TextStyle(fontSize: 13), maxLines: 12),
+          ],
+          const Divider(),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            OutlinedButton.icon(
+              onPressed: similarityReady ? () { appState.goTo(Section.similar); appState.similarTarget = item.fullPath; } : null,
+              icon: const Icon(Icons.image_search_rounded, size: 18),
+              label: Text(similarityReady ? '找相似' : '找相似（需先计算）'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => Process.run('open', [item.fullPath]),
+              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              label: const Text('打开'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => Process.run('open', ['-R', item.fullPath]),
+              icon: const Icon(Icons.folder_open_rounded, size: 18),
+              label: const Text('访达中显示'),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          Text('原图只读取，不会被修改。', style: TextStyle(color: scheme.outline, fontSize: 12)),
+        ]),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------ 首次启动：准备工作
+
+class _SetupResult {
+  final List<JobKind> kinds;
+  final bool noRemind;
+  const _SetupResult(this.kinds, this.noRemind);
+}
+
+/// 第一次打开（索引已经有了、准备任务都还没做）时问一句：
+/// 这些很吃 CPU 的活要不要在后台跑。默认一个都不勾，不选就什么都不做。
+class _SetupDialog extends StatefulWidget {
+  const _SetupDialog({required this.pending});
+
+  final List<JobKind> pending;
+
+  @override
+  State<_SetupDialog> createState() => _SetupDialogState();
+}
+
+class _SetupDialogState extends State<_SetupDialog> {
+  final Set<JobKind> picked = {};
+  bool noRemind = false;
+
+  static const _title = {
+    JobKind.thumbs: '缩略图缓存',
+    JobKind.face: '人脸分析',
+    JobKind.similarity: '相似度计算',
+    JobKind.ocr: '图中文字识别',
+  };
+
+  static const _why = {
+    JobKind.thumbs: '为每张照片生成小图，浏览滚动更顺；全库约 750 MB',
+    JobKind.face: '找出照片里的人并按人物分组；全库约 20 分钟，最耗 CPU',
+    JobKind.similarity: '算特征，用来找相似图和连拍；约 1 分钟',
+    JobKind.ocr: '读出截图和图片里的文字，之后能按文字搜；全库约 70 分钟',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('先做哪些准备工作？'),
+      content: SizedBox(
+        width: 480,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+            '这些任务都很吃 CPU，默认全部关闭，什么都不做也能正常浏览照片。'
+            '勾选的会在后台按顺序跑（不会同时抢 CPU），进度在「任务」页，随时能暂停。',
+            style: TextStyle(color: scheme.outline, fontSize: 12.5, height: 1.5),
+          ),
+          const SizedBox(height: 8),
+          for (final k in widget.pending)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: picked.contains(k),
+              onChanged: (v) => setState(() => v ? picked.add(k) : picked.remove(k)),
+              title: Text(_title[k] ?? '', style: const TextStyle(fontSize: 14)),
+              subtitle: Text(_why[k] ?? '', style: TextStyle(color: scheme.outline, fontSize: 12)),
+            ),
+          const Divider(height: 18),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: noRemind,
+            onChanged: (v) => setState(() => noRemind = v ?? false),
+            title: const Text('下次不要提醒', style: TextStyle(fontSize: 14)),
+            subtitle: Text('以后打开不再问；要用时到「任务」页手动开始', style: TextStyle(color: scheme.outline, fontSize: 12)),
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, _SetupResult(const [], noRemind)),
+          child: const Text('先不做'),
+        ),
+        FilledButton(
+          onPressed: picked.isEmpty
+              ? null
+              : () => Navigator.pop(context, _SetupResult(picked.toList(), noRemind)),
+          child: Text(picked.isEmpty ? '后台开始' : '后台开始 ${picked.length} 项'),
+        ),
+      ],
+    );
+  }
+}

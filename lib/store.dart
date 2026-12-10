@@ -1,0 +1,2025 @@
+/// 应用数据中心：照片列表、各个任务的运行逻辑、以及需要存盘的结果。
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import 'jobs.dart';
+import 'motion_lab.dart';
+import 'scanner.dart';
+import 'similarity.dart';
+
+// 分析引擎的位置：优先用 App 包内自带的核心库，找不到再回退到本机开发目录。
+class EnginePaths {
+  /// PHOTO_HOME 只在自动化验收时用：让 App / 测试跑在一份临时目录里，不碰真实数据。
+  /// 发布版忽略这个环境变量，永远用真实 HOME。
+  static final home = (kReleaseMode ? null : Platform.environment['PHOTO_HOME']) ??
+      Platform.environment['HOME'] ??
+      '';
+  static String get supportDir => '$home/Library/Application Support/相册小帮手';
+
+  /// App 包内路径：<App>.app/Contents/Resources/core/photocore
+  static String? get _bundledCore {
+    final exe = Platform.resolvedExecutable;
+    final marker = '.app/Contents/MacOS/';
+    final at = exe.indexOf(marker);
+    if (at < 0) return null;
+    final root = exe.substring(0, at + '.app/Contents'.length);
+    return '$root/Resources/core/photocore';
+  }
+
+  /// 开发机上的构建产物（只在 Debug 构建里兜底；发布版不带任何开发机路径）
+  static String get _devCore =>
+      kDebugMode ? '$home/Projects/PhotoCore/build/photocore' : '';
+
+  static String get core {
+    final b = _bundledCore;
+    if (b != null && File(b).existsSync()) return b;
+    return _devCore;
+  }
+
+  /// 指纹：换引擎后旧的哈希/人脸结果要作废
+  static String get coreFingerprint {
+    try {
+      final f = File(core);
+      return '${f.lengthSync()}-${f.lastModifiedSync().millisecondsSinceEpoch}';
+    } catch (_) {
+      return 'none';
+    }
+  }
+
+  /// 人脸索引库（ArcFace 512 维一代）。换模型就换文件名，老库留着可回退，
+  /// 也不会出现“旧 128 维特征混进新库”这种半新半旧的脏数据。
+  static String get faceDb => '$home/Projects/face-arcface.db';
+
+  static bool get coreAvailable => File(core).existsSync();
+
+  /// 全局并行度（0=自动）。AppState 设置后会写这里，子进程启动时读取。
+  static int _threads = 0;
+  static set threads(int v) => _threads = v;
+
+  /// 给引擎进程用的环境变量：带上本进程 PID，应用被杀时引擎会自己退出
+  static Map<String, String> childEnv([Map<String, String> extra = const {}]) => {
+        ...extra,
+        'PHOTOCORE_PARENT_PID': '$pid',
+        if (_threads > 0) 'PHOTOCORE_THREADS': '$_threads',
+      };
+  static bool get faceAvailable => coreAvailable;
+  static bool get ocrAvailable => coreAvailable;
+}
+
+enum Section { photos, people, similar, text, export, lab, tasks, settings }
+
+class FaceCluster {
+  final int id;
+  final int count;
+  final List<String> files;
+
+  /// 引擎裁好的人头封面（256×256 JPEG）的绝对路径。
+  /// 没有封面（老索引 / 组内照片都被删）时回落到组内第一张照片。
+  final String? cover;
+  FaceCluster(this.id, this.count, this.files, {this.cover});
+
+  bool get hasCover => cover != null && File(cover!).existsSync();
+}
+
+/// 一项占用空间：缓存/索引（可以清理）或照片原件（不清理）。
+class StorageItem {
+  final String label;
+  final int bytes;
+  final bool isCache;
+  final String hint;
+
+  /// 可单独删除的项：index / hashes / ocr / thumbs / faces；空串表示不能在这里删。
+  final String key;
+  const StorageItem(this.label, this.bytes,
+      {this.isCache = true, this.hint = '', this.key = ''});
+  bool get deletable => key.isNotEmpty;
+}
+
+String _fmtCount(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
+
+String fmtBytes(int bytes) {
+  if (bytes >= 1024 * 1024 * 1024) return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
+  if (bytes >= 1024 * 1024) return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  return '$bytes B';
+}
+
+class AppState extends ChangeNotifier {
+  /// 让 widgets 能直接走 static 拿时长，不用层层传 state。
+  static AppState? _instance;
+  final JobManager jobs;
+
+  /// 扫描缓存：完整路径 → 元数据
+  final Map<String, Map<String, dynamic>> _cache = {};
+  late final SimilarityEngine similarity;
+  Map<String, String> ocr = {};
+  List<FaceCluster> clusters = [];
+
+  /// 重复/连拍分组（相似度算完后在后台生成）
+  List<List<MediaFile>> _duplicateGroups = [];
+  bool duplicatesReady = false;
+
+  String root = '';
+  List<MediaFile> files = [];
+  int scanErrors = 0;
+  bool loadedFromCache = false;
+
+  /// 启动时是否已经读完索引；读完之前显示启动页，不显示引导页
+  bool loaded = false;
+
+  /// 退出应用时把还在跑的子进程全部结束，避免留下后台进程。
+  /// 先 SIGTERM 让引擎把手里那一批落盘（人脸 64 行一个事务、文字 500 张一次），
+  /// 等一小会儿还没退就 SIGKILL，保证绝不残留。
+  Future<void> shutdownWorkers() async {
+    final pids = <int>[for (final job in jobs.all) ...job.pids];
+    for (final pid in pids) {
+      try {
+        Process.killPid(pid, ProcessSignal.sigterm);
+      } catch (_) {}
+    }
+    if (pids.isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      for (final pid in pids) {
+        if (_alive(pid)) {
+          try {
+            Process.killPid(pid, ProcessSignal.sigkill);
+          } catch (_) {}
+        }
+      }
+    }
+    for (final job in jobs.all) {
+      job.pids.clear();
+      if (job.isRunning) job.finish(JobState.paused, note: '应用已退出，下次从这里继续');
+    }
+    await jobs.save();
+  }
+
+  /// 进程是否还活着（用于退出时确认引擎真的走了）
+  bool _alive(int pid) {
+    try {
+      final r = Process.runSync('kill', ['-0', '$pid']);
+      return r.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 实时占用采样：每 2 秒看一次任务进程的 CPU/内存，让用户知道机器在忙什么
+  Timer? _usageTimer;
+
+  void _startUsageSampler() {
+    _usageTimer ??= Timer.periodic(const Duration(seconds: 2), (_) => _sampleUsage());
+  }
+
+  Future<void> _sampleUsage() async {
+    final all = jobs.all;
+    final watched = {for (final j in all) ...j.pids};
+    if (watched.isEmpty) {
+      for (final j in all) {
+        j.setUsage(0, 0);
+      }
+      return;
+    }
+    try {
+      final r = await Process.run('ps', ['-A', '-o', 'pid=,ppid=,%cpu=,rss=']);
+      final children = <int, List<int>>{};
+      final cpu = <int, double>{};
+      final rss = <int, int>{};
+      for (final line in const LineSplitter().convert(r.stdout as String)) {
+        final f = line.trim().split(RegExp(r'\s+'));
+        if (f.length < 4) continue;
+        final pid = int.tryParse(f[0]);
+        final ppid = int.tryParse(f[1]);
+        if (pid == null || ppid == null) continue;
+        children.putIfAbsent(ppid, () => []).add(pid);
+        cpu[pid] = double.tryParse(f[2]) ?? 0;
+        rss[pid] = int.tryParse(f[3]) ?? 0;
+      }
+      for (final job in all) {
+        if (job.pids.isEmpty) {
+          job.setUsage(0, 0);
+          continue;
+        }
+        var c = 0.0;
+        var m = 0;
+        final stack = [...job.pids];
+        final seen = <int>{};
+        while (stack.isNotEmpty) {
+          final pid = stack.removeLast();
+          if (!seen.add(pid)) continue;
+          c += cpu[pid] ?? 0;
+          m += rss[pid] ?? 0;
+          stack.addAll(children[pid] ?? const []);
+        }
+        job.setUsage(c, m);
+      }
+    } catch (_) {}
+  }
+
+  /// 索引建立时间（第一次扫描完成）与最近更新时间
+  DateTime? indexCreatedAt;
+  DateTime? indexUpdatedAt;
+  String? lastScanMessage;
+
+  Section section = Section.photos;
+
+  void setSection(Section v) {
+    if (section == v) return;
+    section = v;
+    _saveSettings();
+    notifyListeners();
+  }
+  String _query = '';
+  bool _searchInImageText = false;
+  String? selectedPath;
+  String? _similarTarget;
+
+  String get query => _query;
+  set query(String value) { _query = value; notifyListeners(); }
+
+  bool get searchInImageText => _searchInImageText;
+  set searchInImageText(bool value) {
+    _searchInImageText = value;
+    if (value) unawaited(ensureOcr());
+    notifyListeners();
+  }
+
+  String? get similarTarget => _similarTarget;
+  set similarTarget(String? value) { _similarTarget = value; notifyListeners(); }
+
+  AppState(this.jobs) {
+    similarity = SimilarityEngine(File('${EnginePaths.supportDir}/hashes.json'), helperPath: EnginePaths.core, helperArgs: const ['hash']);
+    jobs.register(JobKind.scan, _runScan);
+    jobs.register(JobKind.face, _runFace);
+    jobs.register(JobKind.similarity, _runSimilarity);
+    jobs.register(JobKind.ocr, _runOcr);
+    jobs.register(JobKind.thumbs, _runThumbs);
+    jobs.register(JobKind.export, _runExport);
+    jobs.addListener(_maybeAutoThumbs);
+  }
+
+  String _p(String name) => '${EnginePaths.supportDir}/$name';
+
+  /// 启动时恢复：设置、索引、相似度、文字识别、人脸结果。
+  Future<void> load() async {
+    _instance = this;
+    _loadVideoMeta();
+    _loadCloudQueue();
+    await _killOrphanHelpers();
+    try {
+      await Directory(EnginePaths.supportDir).create(recursive: true);
+      final settings = File(_p('settings.json'));
+      if (settings.existsSync()) {
+        final j = jsonDecode(await settings.readAsString()) as Map<String, dynamic>;
+        // 上次停在哪个页面：恢复不了就回照片（枚举名改了也不会崩）
+        final savedSection = j['section'] as String?;
+        if (savedSection != null) {
+          for (final v in Section.values) {
+            if (v.name == savedSection) section = v;
+          }
+        }
+        // 冷启动直接落在「图中文字」时，结果表是懒加载的，这里必须补一次，
+        // 否则页面会一直显示「还在识别… 0 张」，得手动切走再切回来才有数据。
+        if (section == Section.text) unawaited(ensureOcr());
+        root = j['root'] as String? ?? '';
+        autoAnalyze = j['autoAnalyze'] as bool? ?? false;
+        accuratePhotos = j['accuratePhotos'] as bool? ?? false;
+        themeMode = j['themeMode'] as String? ?? 'system';
+        photoKind = j['photoKind'] as String? ?? 'all';
+        byDay = j['byDay'] as bool? ?? true;
+        autoThumbs = j['autoThumbs'] as bool? ?? false;
+        setupPrompt = j['setupPrompt'] as bool? ?? true;
+        parallelism = j['parallelism'] as int? ?? 0;
+        indexCreatedAt = DateTime.tryParse(j['indexCreatedAt'] as String? ?? '');
+        indexUpdatedAt = DateTime.tryParse(j['indexUpdatedAt'] as String? ?? '');
+        exportScope = j['exportScope'] as String? ?? 'all';
+        exportYear = j['exportYear'] as int?;
+        exportCluster = j['exportCluster'] as int?;
+        exportPx = j['exportPx'] as int? ?? 2048;
+        exportQuality = (j['exportQuality'] as num?)?.toDouble() ?? 0.85;
+        exportKeepMeta = j['exportKeepMeta'] as bool? ?? true;
+        _settingsOcrCount = j['ocrCount'] as int? ?? 0;
+      }
+      EnginePaths.threads = parallelism;
+      final cacheFile = File(_p('scan-cache.json'));
+      if (root.isNotEmpty && cacheFile.existsSync()) {
+        final data = jsonDecode(await cacheFile.readAsString()) as Map<String, dynamic>;
+        data.forEach((k, v) {
+          if (v is Map<String, dynamic>) _cache[k] = v;
+        });
+        for (final e in _cache.entries) {
+          final path = e.key;
+          final name = path.substring(path.lastIndexOf('/') + 1);
+          final item = MediaFile.fromJson(path, _relPath(path), name, e.value);
+          if (item != null) files.add(item);
+        }
+        _sortFiles();
+        loadedFromCache = files.isNotEmpty;
+      }
+      similarity.hashes
+        ..clear()
+        ..addAll((await SimilarityEngine.load(File(_p('hashes.json')), helperPath: EnginePaths.core, helperArgs: const ['hash'])).hashes);
+      // 文字识别结果 4.5MB，解析要 40ms 且只在“图中文字”和搜索图片内文字时
+      // 才用得上：启动时只取上次记下的条数，正表进那两个地方再读。
+      ocrCount = _settingsOcrCount;
+      await _loadClusters();
+      if (!EnginePaths.faceAvailable) {
+        jobs.markUnavailable(JobKind.face, '这台电脑上没有找到人脸分析引擎');
+      }
+      if (!EnginePaths.ocrAvailable) {
+        jobs.markUnavailable(JobKind.ocr, '这台电脑上没有找到文字识别引擎');
+      }
+    } catch (e) {
+      lastScanMessage = '读取上次的结果时出错了：$e';
+    }
+    loaded = true;
+    _startUsageSampler();
+    unawaited(refreshCloudBackup());
+    _restoreLastExport();
+    if (ocrCount == 0) {
+      unawaited(Future<void>.delayed(const Duration(milliseconds: 1500), _countOcrLazy));
+    }
+    notifyListeners();
+    _maybeAutoThumbs();
+    // 打开即用：界面先用上次的索引。然后在后台快速比对文件大小和修改时间
+    // （不重新解析、不重新加载），有新照片就自动补进索引并接着分析。
+    if (root.isNotEmpty && loadedFromCache) unawaited(Future.delayed(const Duration(milliseconds: 800), checkForNewPhotos));
+  }
+
+  Future<void> setRoot(String path) async {
+    root = path;
+    files = [];
+    _cache.clear();
+    clusters = [];
+    indexCreatedAt = null;
+    indexUpdatedAt = null;
+    for (final k in JobKind.values) {
+      if (!jobs[k].isRunning) jobs.reset(k);
+    }
+    _saveSettings();
+    notifyListeners();
+  }
+
+  String _relPath(String path) {
+    if (root.isNotEmpty && path.startsWith('$root/')) {
+      return path.substring(root.length + 1);
+    }
+    return path;
+  }
+
+  void _sortFiles() => files.sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
+
+  void goTo(Section s) {
+    section = s;
+    if (s == Section.text) unawaited(ensureOcr());
+    _similarTarget = null;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void select(String? path) {
+    selectedPath = path;
+    notifyListeners();
+  }
+
+  /// 扫描完成后是否自动开始相似度和文字识别。默认关：不再偷偷在后台跑，
+  /// 由首次启动的「准备工作」面板或用户在任务页自己决定。
+  bool autoAnalyze = false;
+  /// 照片（非截图）的文字识别是否用精确模式；默认快速模式，速度快 4 倍。
+  bool accuratePhotos = false;
+
+  /// 外观：system / light / dark。
+  String themeMode = 'system';
+
+  /// 照片页的类型筛选：all / image / video / motion。
+  /// 和「按天」一样只是这个页面的视图开关，不再单独占侧栏一项。
+  String photoKind = 'all';
+
+  /// 照片页是否按天分组（false = 平铺）。默认按天，日期一眼能看到。
+  bool byDay = true;
+
+  void setPhotoKind(String v) {
+    if (photoKind == v) return;
+    photoKind = v;
+    _visCache = null;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void setByDay(bool v) {
+    if (byDay == v) return;
+    byDay = v;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  /// 缩略图默认不自动生成（同上，默认关，等用户选）。
+  bool autoThumbs = false;
+  bool _autoThumbKicked = false;
+
+  /// 首次启动的「准备工作」面板还要不要提醒。用户勾了「下次不再提醒」就置 false。
+  bool setupPrompt = true;
+
+  void setSetupPrompt(bool v) {
+    setupPrompt = v;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  /// 首页准备面板/任务页选择的任务：一个一个来，避免几个大任务同时抢 CPU。
+  Future<void> runSetupQueue(List<JobKind> kinds) async {
+    for (final k in kinds) {
+      if (jobs[k].state == JobState.done || jobs[k].state == JobState.unavailable) continue;
+      await jobs.start(k);
+    }
+  }
+
+  /// 并行度：0 = 自动（按 CPU 核数），1～8 = 固定线程数。
+  /// 换到性能一般的机器（尤其手机）时可以调小，避免发热和卡顿。
+  int parallelism = 0;
+
+  void setThemeMode(String v) {
+    themeMode = v;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void setAutoThumbs(bool v) {
+    autoThumbs = v;
+    if (v) _autoThumbKicked = false;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  /// 默认自动补缩略图：只在“扫描已完成、其它任务都没有在跑”的时候启动，
+  /// 这样不会和相似度 / 文字识别 / 人脸抢 CPU，也不会自己打断自己。
+  void _maybeAutoThumbs() {
+    if (!autoThumbs || _autoThumbKicked) return;
+    if (files.isEmpty) return;
+    // 只要扫描没在跑就行。重启后 scan 是 idle 而不是 done，以前这里直接返回，
+    // 结果是"自动补缩略图"只有刚扫完那一瞬间有效，二次启动永远不会触发。
+    if (jobs[JobKind.scan].isBusy) return;
+    if (jobs.anyRunning) return;
+    final t = jobs[JobKind.thumbs];
+    if (t.isBusy || t.state == JobState.unavailable) return;
+    // 状态是 done 也不代表真齐了：视频以前压根不生成缩略图，任务却照样记 done。
+    // 这里实地看一眼还有没有缺的（有缺的会立刻命中，几乎不花时间）。
+    if (!files.any((f) => !thumbExists(f.fullPath))) return;
+    _autoThumbKicked = true;
+    Future.delayed(const Duration(seconds: 2), () {
+      if (!autoThumbs) return;
+      if (jobs.anyRunning) {
+        _autoThumbKicked = false; // 有别的任务插进来了，等它跑完再来
+        return;
+      }
+      jobs.start(JobKind.thumbs);
+    });
+  }
+
+  /// 实际生效的并行度：OCR 进程数、引擎线程数都用它。
+  int get effectiveParallelism {
+    if (parallelism > 0) return parallelism.clamp(1, 8);
+    return (Platform.numberOfProcessors >= 8 ? 6 : 4);
+  }
+
+  void setParallelism(int value) {
+    parallelism = value;
+    EnginePaths.threads = value;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void setAutoAnalyze(bool value) {
+    autoAnalyze = value;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void setAccuratePhotos(bool value) {
+    accuratePhotos = value;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  /// 界面改了导出选项后调这个：落盘 + 通知（省得界面层碰私有方法）。
+  void saveExportPrefs() {
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void _saveSettings() {
+    try {
+      // 先写临时文件再改名：写一半崩了也不会留下半截 JSON
+      final tmp = File(_p('settings.json.tmp'));
+      tmp.writeAsStringSync(jsonEncode({
+        'root': root,
+        'autoAnalyze': autoAnalyze,
+        'accuratePhotos': accuratePhotos,
+        'themeMode': themeMode,
+        'photoKind': photoKind,
+        'byDay': byDay,
+        'autoThumbs': autoThumbs,
+        'setupPrompt': setupPrompt,
+        'parallelism': parallelism,
+        'indexCreatedAt': indexCreatedAt?.toIso8601String(),
+        'indexUpdatedAt': indexUpdatedAt?.toIso8601String(),
+        'exportScope': exportScope,
+        'exportYear': exportYear,
+        'exportCluster': exportCluster,
+        'exportPx': exportPx,
+        'exportQuality': exportQuality,
+        'exportKeepMeta': exportKeepMeta,
+        'ocrCount': ocrCount,
+        // 记住上次停在哪个页面：重启后回到原处，而不是每次都跳回照片
+        'section': section.name,
+      }));
+      tmp.renameSync(_p('settings.json'));
+    } catch (_) {}
+  }
+
+  MediaFile? byPath(String path) {
+    for (final f in files) {
+      if (f.fullPath == path) return f;
+    }
+    return null;
+  }
+
+  /// 筛选结果缓存：一次构建会请求 `visible` 好几遍（侧栏计数、顶栏张数、
+  /// 网格），1.8 万张每次都重新过滤一遍太浪费，按键时就会掉帧。
+  List<MediaFile>? _visCache;
+  String _visKey = '';
+  int _dataVersion = 0;
+
+  /// 索引数据变了（扫描补进新照片、文字识别结果落盘）就作废缓存。
+  void _bumpData() {
+    _dataVersion++;
+    _visCache = null;
+  }
+
+  /// 当前分区、筛选和搜索之后的照片。
+  List<MediaFile> get visible {
+    final key = '$query|${section.name}|$photoKind|$searchInImageText|${files.length}|$_dataVersion';
+    final cached = _visCache;
+    if (cached != null && _visKey == key) return cached;
+    final q = query.trim().toLowerCase();
+    Iterable<MediaFile> base = switch (section) {
+      Section.people => const [],
+      Section.similar => const [],
+      Section.text => files.where((f) => (ocr[f.fullPath] ?? '').isNotEmpty),
+      Section.photos => switch (photoKind) {
+          'video' => files.where((f) => f.isVideo),
+          'image' => files.where((f) => f.isImage && !f.isVideo),
+          'motion' => files.where((f) => f.isMotion),
+          _ => files,
+        },
+      _ => files,
+    };
+    final result = q.isEmpty
+        ? base.toList()
+        : base.where((f) {
+            if (f.searchBlob.contains(q)) return true;
+            final inText = (ocr[f.fullPath] ?? '').toLowerCase().contains(q);
+            // 文字分区就是在搜「图里的字」，这里不能受顶部那个小开关影响，
+            // 否则默认关着的时候，搜中文永远只剩文件名恰好命中的几张。
+            if (section == Section.text) return inText;
+            return searchInImageText && inText;
+          }).toList();
+    _visKey = key;
+    _visCache = result;
+    return result;
+  }
+
+  // ---------- 扫描 ----------
+
+  /// 检查新增或变动的照片：只读文件大小和修改时间，没变的不重新解析，通常几秒内完成。
+  void checkForNewPhotos() {
+    if (root.isNotEmpty && !jobs[JobKind.scan].isRunning) jobs.start(JobKind.scan);
+  }
+
+  Future<void> _runScan(Job job) async {
+    if (root.isEmpty || !Directory(root).existsSync()) {
+      job.finish(JobState.idle, note: '请先选择照片文件夹');
+      notifyListeners();
+      return;
+    }
+    job.update(note: '正在列出文件…');
+    final result = await scanDirectory(
+      root,
+      cache: _cache,
+      onProgress: (done, total) => job.update(done: done, total: total),
+      onCurrent: (path) => job.setCurrent(path),
+      shouldStop: () => job.shouldStop,
+    );
+    files = result.files;
+    job.setCurrent(null);
+    scanErrors = result.errors;
+    _sortFiles();
+    selectedPath = null;
+    similarity.retainOnly(files.map((f) => f.fullPath).toSet());
+    if (result.stopped) {
+      job.finish(JobState.paused);
+      notifyListeners();
+      return;
+    }
+    await _writeJson(_p('scan-cache.json'), _cache);
+    final changed = result.refreshed;
+    lastScanMessage = changed == 0
+        ? '没有发现新增或变动的照片'
+        : '发现 $changed 张新增或变动的照片';
+    if (changed > 0) {
+      // 只有真的有新照片才更新“索引时间”，否则每次打开都会变成“刚刚更新”
+      indexUpdatedAt = DateTime.now();
+      _saveSettings();
+    }
+    if (indexCreatedAt == null) {
+      indexCreatedAt = DateTime.now();
+      _saveSettings();
+    }
+    loadedFromCache = true;
+    job.finish(JobState.done, note: '${_fmtCount(files.length)} 张照片 · ${result.elapsed.inSeconds} 秒');
+    if (autoAnalyze) {
+      if (changed > 0 || jobs[JobKind.similarity].state == JobState.idle) {
+        unawaited(jobs.start(JobKind.similarity));
+      }
+      if (jobs[JobKind.ocr].state == JobState.idle) unawaited(jobs.start(JobKind.ocr));
+      // 人脸也自动接着做：已分析过的照片会跳过，只处理新的，可以在任务中心随时暂停
+      // 每次启动都跑一遍：引擎会跳过已扫过的照片，没新照片时只做一次重聚类（约 2 秒），
+      // 这样人物页的簇永远和当前算法一致；用户手动暂停过则不打扰。
+      final faceState = jobs[JobKind.face].state;
+      if ((faceState == JobState.idle || faceState == JobState.done) &&
+          EnginePaths.faceAvailable) {
+        unawaited(jobs.start(JobKind.face));
+      }
+    }
+    notifyListeners();
+  }
+
+  // ---------- 相似度 ----------
+
+  List<MediaFile> get images => files.where((f) => !f.isVideo).toList();
+
+  // 类型计数：侧栏/工具条/顶栏都要用，1.8 万张每次重算会拖慢重建，
+  // 按数据版本缓存一份。
+  int _countsVersion = -1;
+  int _imageCount = 0, _videoCount = 0, _motionCount = 0, _motionAndroid = 0, _motionIos = 0;
+  void _ensureCounts() {
+    if (_countsVersion == _dataVersion) return;
+    var img = 0, vid = 0, mot = 0, and_ = 0, ios = 0;
+    for (final f in files) {
+      if (f.isVideo) {
+        vid++;
+      } else if (f.isImage) {
+        img++;
+      }
+      if (f.isMotion) {
+        mot++;
+        if (f.motionPlatform == 'Android') {
+          and_++;
+        } else if (f.motionPlatform == 'iOS') {
+          ios++;
+        }
+      }
+    }
+    _imageCount = img;
+    _videoCount = vid;
+    _motionCount = mot;
+    _motionAndroid = and_;
+    _motionIos = ios;
+    _countsVersion = _dataVersion;
+  }
+
+  int get imageCount { _ensureCounts(); return _imageCount; }
+  int get videoCount { _ensureCounts(); return _videoCount; }
+  int get motionCount { _ensureCounts(); return _motionCount; }
+  int get motionAndroidCount { _ensureCounts(); return _motionAndroid; }
+  int get motionIosCount { _ensureCounts(); return _motionIos; }
+
+  Future<void> _runSimilarity(Job job) async {
+    final candidates = images;
+    job.update(total: candidates.length, note: '正在计算每张照片的特征');
+    final complete = await similarity.computeAll(
+      candidates,
+      shouldStop: () => job.shouldStop,
+      onProgress: (done, total) => job.update(done: done, total: total),
+      onItem: (path) => job.setCurrent(path),
+      // 把助手 pid 交给任务：暂停时 jobs.pause 会直接结束子进程，
+      // 不用等它把手里那批算完（相似度以前就是漏了这一步，点了暂停没反应）。
+      onSpawn: (p) => job.pids.add(p),
+      onExit: (p) => job.pids.remove(p),
+    );
+    job.setCurrent(null);
+    job.finish(complete ? JobState.done : JobState.paused,
+        note: complete ? '已计算 ${_fmtCount(similarity.hashes.length)} 张' : '已暂停');
+    notifyListeners();
+    if (complete) await refreshDuplicates();
+  }
+
+  List<(MediaFile, int)> similarTo(MediaFile target) => similarity.findSimilar(target, images);
+
+  List<List<MediaFile>> get duplicateGroups => _duplicateGroups;
+
+  /// 这一组是不是「完全重复」：每张的指纹都一样，典型的同一张图存了两份。
+  bool groupIsExact(List<MediaFile> group) {
+    if (group.length < 2) return false;
+    final h = similarity.hashes[group.first.fullPath];
+    if (h == null) return false;
+    return group.every((f) => similarity.hashes[f.fullPath] == h);
+  }
+
+  /// 根据已有特征重新生成重复/连拍分组（后台线程，几秒内完成）。
+  Future<void> refreshDuplicates() async {
+    if (similarity.hashes.length < 2) {
+      _duplicateGroups = [];
+      duplicatesReady = true;
+      notifyListeners();
+      return;
+    }
+    final groups = await similarity.duplicateGroupPaths(images);
+    final byPath = {for (final f in files) f.fullPath: f};
+    _duplicateGroups = [
+      for (final g in groups)
+        _sortNewestFirst([for (final p in g) if (byPath[p] case final f?) f])
+    ];
+    duplicatesReady = true;
+    notifyListeners();
+  }
+
+  List<MediaFile> _sortNewestFirst(List<MediaFile> list) =>
+    list..sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
+
+  // ---------- 图中文字 ----------
+
+  bool isShot(MediaFile f) => f.name.toLowerCase().contains('screenshot') || f.suffix == '.png';
+
+  /// 截图最可能有文字，先识别。
+  List<MediaFile> get ocrCandidates {
+    final list = images;
+    return [...list.where(isShot), ...list.where((f) => !isShot(f))];
+  }
+
+  /// 同时开多个识别助手分头处理。截图用精确模式，照片默认快速模式。
+  /// 结果每 500 条存一次盘，中途暂停或退出都不会丢。
+  Future<void> _runOcr(Job job) async {
+    if (!EnginePaths.ocrAvailable) {
+      job.finish(JobState.unavailable, note: '没有找到文字识别引擎');
+      notifyListeners();
+      return;
+    }
+    final candidates = ocrCandidates.where((f) => !ocr.containsKey(f.fullPath)).toList();
+    if (candidates.isEmpty) {
+      job.update(done: ocr.length, total: ocr.length);
+      job.finish(JobState.done, note: '已识别 ${_fmtCount(ocr.length)} 张图片');
+      notifyListeners();
+      return;
+    }
+    job.update(done: 0, total: candidates.length, note: '正在读取图片中的文字');
+    final shots = candidates.where(isShot).toList();
+    final photos = candidates.where((f) => !isShot(f)).toList();
+    var processed = 0;
+    var savedAt = 0;
+    final workers = effectiveParallelism.clamp(1, 8);
+
+    Future<void> runPhase(List<MediaFile> list, {required bool fast, required String note}) async {
+      if (list.isEmpty || job.shouldStop) return;
+      job.update(note: note);
+      final futures = <Future<void>>[];
+      for (int w = 0; w < workers; w++) {
+        final chunk = [for (int i = w; i < list.length; i += workers) list[i]];
+        if (chunk.isEmpty) continue;
+        futures.add(_ocrWorker(chunk, job: job, fast: fast, shouldStop: () => job.shouldStop, onLine: (path, text) {
+          ocr[path] = text;
+          processed++;
+          if (processed % 5 == 0) job.setCurrent(path);
+          if (processed % 12 == 0 && text.isNotEmpty) job.addRecent(text.length > 40 ? '${text.substring(0, 40)}…' : text);
+          if (processed % 20 == 0) job.update(done: processed);
+          if (processed % 200 == 0) notifyListeners();
+          if (processed - savedAt >= 500) {
+            savedAt = processed;
+            unawaited(_writeJson(_p('ocr.json'), ocr));
+          }
+        }));
+      }
+      await Future.wait(futures);
+    }
+
+    try {
+      await runPhase(shots, fast: false, note: '正在识别截图中的文字（精确模式）');
+      await runPhase(photos, fast: !accuratePhotos, note: '正在识别照片中的文字');
+    } catch (_) {}
+    final stopped = job.shouldStop;
+    await _writeJson(_p('ocr.json'), ocr);
+    ocrCount = ocr.values.where((t) => t.isNotEmpty).length;
+    _saveSettings();
+    _bumpData();
+    job.setCurrent(null);
+    job.update(done: processed);
+    job.finish(stopped ? JobState.paused : JobState.done,
+        note: stopped ? '已暂停' : '已识别 ${_fmtCount(ocr.length)} 张图片');
+    notifyListeners();
+  }
+
+  /// 一个识别助手：把分到的路径一次写入，逐行读回结果。
+  /// 2 分钟没有任何输出就结束它，剩余的下次继续。
+  Future<void> _ocrWorker(
+    List<MediaFile> items, {
+    required Job job,
+    required bool fast,
+    required bool Function() shouldStop,
+    required void Function(String path, String text) onLine,
+  }) async {
+    Process process;
+    try {
+      // 进程内只开 2 条线程：实测 8 进程×2 线程 比 8 进程×8 线程快 3 倍
+      // （Vision 自己已经会用满多核，再叠线程只会在 8 个核上互相抢）。
+      process = await Process.start(EnginePaths.core, ['ocr'],
+          environment: EnginePaths.childEnv({
+            if (fast) 'OCR_FAST': '1',
+            'PHOTOCORE_THREADS': '2',
+          }));
+    } catch (_) {
+      return;
+    }
+    job.pids.add(process.pid);
+    var got = 0;
+    // 暂停要“立刻”生效：进程一旦被喂满输入就只剩读输出，靠循环里的
+    // shouldStop 检查根本走不到，所以单独用一个定时器盯暂停标记。
+    var killed = false;
+    final stopWatch = Timer.periodic(const Duration(milliseconds: 300), (_) {
+      if (job.shouldStop && !killed) {
+        killed = true;
+        process.kill();
+      }
+    });
+    Timer? watchdog;
+    void feed() {
+      watchdog?.cancel();
+      watchdog = Timer(const Duration(minutes: 2), () => process.kill());
+    }
+    feed();
+    final out = process.stdout.transform(utf8.decoder).transform(const LineSplitter()).forEach((line) {
+      final tab = line.indexOf('\t');
+      if (tab <= 0) return;
+      onLine(line.substring(0, tab), line.substring(tab + 1));
+      got++;
+      feed();
+    });
+    // 报错输出必须持续读走，否则管道满了助手会被卡住
+    final err = process.stderr.drain<void>();
+    try {
+      for (final f in items) {
+        if (shouldStop() || got >= items.length) break;
+        process.stdin.writeln(f.fullPath);
+      }
+      // 暂停时直接结束助手，已经读回的结果都保留；等它把管道里的做完要好几分钟
+      if (shouldStop()) process.kill();
+      try {
+        await process.stdin.close();
+      } catch (_) {}
+    } catch (_) {}
+    await out;
+    await err;
+    watchdog?.cancel();
+    stopWatch.cancel();
+    if (shouldStop()) process.kill();
+    await process.exitCode.timeout(const Duration(seconds: 10), onTimeout: () {
+      process.kill();
+      return -1;
+    });
+    job.pids.remove(process.pid);
+  }
+
+  // ---------- 缩略图缓存 ----------
+
+  /// 批量生成缩略图：一次把几百条路径喂给引擎，引擎内部 8 线程并发。
+  /// 这批小图换来的是“网格滚动不再反复解码几千像素的原图”，也让人脸/文字
+  /// 分析在已有缓存时少解码一次。
+  Future<void> _runThumbs(Job job) async {
+    if (!EnginePaths.coreAvailable) {
+      job.finish(JobState.unavailable, note: '没有找到引擎');
+      return;
+    }
+    try {
+      await Directory(thumbDir).create(recursive: true);
+    } catch (_) {}
+
+    // 视频也一起缓存：抽的是靠前画面，网格里就有真实预览，而不是一个播放图标。
+    final pending = files.where((f) => !thumbExists(f.fullPath)).toList();
+    job.update(done: files.length - pending.length, total: files.length);
+    if (pending.isEmpty) {
+      job.finish(JobState.done, note: '缩略图缓存已是最新');
+      notifyListeners();
+      return;
+    }
+
+    const chunk = 240;
+    var done = files.length - pending.length;
+    final workers = effectiveParallelism.clamp(1, 8);
+    job.update(note: '正在生成缩略图（约 ${fmtBytes(pending.length * 35 * 1024)}）');
+
+    Future<void> worker(List<MediaFile> list) async {
+      for (var i = 0; i < list.length; i += chunk) {
+        if (job.shouldStop) return;
+        final batch = list.skip(i).take(chunk).toList();
+        Process process;
+        try {
+          process = await Process.start(EnginePaths.core, ['thumb'],
+              environment: EnginePaths.childEnv({'PHOTOCORE_THUMBS': '1'}));
+        } catch (_) {
+          return;
+        }
+        job.pids.add(process.pid);
+        var killed = false;
+        var durDirty = false;
+        final dstToSrc = <String, String>{
+          for (final f in batch) thumbPathOf(f.fullPath): f.fullPath,
+        };
+        final stopWatch = Timer.periodic(const Duration(milliseconds: 300), (_) {
+          if (job.shouldStop && !killed) {
+            killed = true;
+            process.kill();
+          }
+        });
+        final lines = process.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .listen((line) {
+          done++;
+          // 视频那几行多一列时长（毫秒），顺手记下来给网格显示 0:12。
+          final tab = line.indexOf('\t');
+          if (tab >= 0 && line.indexOf('\t', tab + 1) > tab) {
+            final parts = line.split('\t');
+            final ms = int.tryParse(parts.last.trim());
+            final src = parts.length >= 3 ? dstToSrc[parts[0]] : null;
+            if (ms != null && ms > 0 && src != null) {
+              videoDurations[src] = ms;
+              durDirty = true;
+            }
+          }
+          if (done % 10 == 0) job.update(done: done);
+          if (done % 200 == 0) {
+            if (durDirty) {
+              durDirty = false;
+              _saveVideoMeta();
+            }
+            notifyListeners();
+          }
+        });
+        process.stderr.drain<void>();
+        try {
+          for (final f in batch) {
+            process.stdin.writeln('${f.fullPath}\t${thumbPathOf(f.fullPath)}');
+          }
+          await process.stdin.close();
+        } catch (_) {}
+        if (job.shouldStop) process.kill();
+        await lines.asFuture<void>().catchError((_) {});
+        stopWatch.cancel();
+        await process.exitCode.timeout(const Duration(seconds: 120), onTimeout: () {
+          process.kill();
+          return -1;
+        });
+        job.pids.remove(process.pid);
+        if (durDirty) _saveVideoMeta();
+      }
+    }
+
+    final groups = <List<MediaFile>>[];
+    for (var w = 0; w < workers; w++) {
+      groups.add([for (var i = w; i < pending.length; i += workers) pending[i]]);
+    }
+    await Future.wait(groups.map(worker));
+
+    job.update(done: done);
+    job.finish(job.shouldStop ? JobState.paused : JobState.done,
+        note: job.shouldStop ? '已暂停' : '缩略图缓存完成，浏览会更顺');
+    notifyListeners();
+  }
+
+  // ---------- 图中文字：按需加载 ----------
+
+  /// 索引里有多少张照片识别出过文字。启动时只读这个数字，不读正表。
+  int ocrCount = 0;
+  bool ocrLoaded = false;
+  Future<void>? _ocrLoading;
+
+  int _settingsOcrCount = 0;
+
+  /// 后台只数一遍“有多少张照片识别出过文字”，给侧栏徽标用。
+  /// 设置里没记过（老版本升级上来）时才跑，数完就把结果写进设置，下次不再扫。
+  Future<void> _countOcrLazy() async {
+    try {
+      final f = File(_p('ocr.json'));
+      if (!f.existsSync()) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map) return;
+      final n = j.values.where((v) => v is String && v.isNotEmpty).length;
+      if (n <= 0) return;
+      ocrCount = n;
+      _settingsOcrCount = n;
+      _saveSettings();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+
+  /// 真正把文字识别结果读进内存。重复调用只会读一次。
+  Future<void> ensureOcr() {
+    if (ocrLoaded) return Future.value();
+    return _ocrLoading ??= () async {
+      try {
+        final f = File(_p('ocr.json'));
+        if (f.existsSync()) {
+          final data = jsonDecode(await f.readAsString());
+          if (data is Map) {
+            ocr.clear();
+            data.forEach((k, v) {
+              if (v is String && v.isNotEmpty) ocr[k as String] = v;
+            });
+            ocrCount = ocr.length;
+            _saveSettings();
+          }
+        }
+      } catch (_) {}
+      ocrLoaded = true;
+      _bumpData();
+      notifyListeners();
+    }();
+  }
+
+  // ---------- 导出压缩副本 ----------
+
+  /// 导出范围：all 全部 / motion 实况 / year 某一年 / person 某个人
+  String exportScope = 'all';
+  int? exportYear;
+  int? exportCluster;
+
+  /// 长边上限，0 表示保持原尺寸。
+  int exportPx = 2048;
+  double exportQuality = 0.85;
+  bool exportKeepMeta = true;
+
+  /// 本次导出的累计体积（原图 / 副本），供界面实时显示省了多少。
+  int exportInBytes = 0;
+  int exportOutBytes = 0;
+  int exportFailed = 0;
+  String? exportDir;
+  String? exportZipPath;
+
+  /// 最近一次云端备份记录（cloud_backup.json），由助手把导出包传到网盘后回写。
+  Map<String, dynamic>? cloudBackup;
+
+  double get exportSavedRatio =>
+      exportInBytes <= 0 ? 0 : (1 - exportOutBytes / exportInBytes).clamp(0.0, 1.0);
+
+  List<MediaFile> exportTargets() {
+    Iterable<MediaFile> base = files.where((f) => f.isImage);
+    switch (exportScope) {
+      case 'motion':
+        base = base.where((f) => f.isMotion);
+      case 'year':
+        final y = exportYear;
+        if (y != null) base = base.where((f) => f.effectiveDate.year == y);
+      case 'person':
+        final id = exportCluster;
+        final c = clusters.where((c) => c.id == id).firstOrNull;
+        if (c != null) {
+          final want = c.files.toSet();
+          base = base.where((f) => want.contains(f.fullPath));
+        }
+      default:
+        break;
+    }
+    return base.toList();
+  }
+
+  /// 某张照片的导出目标路径：保留子目录结构；后缀不是 .jpg 时带上原后缀，
+  /// 免得 IMG_0001.heic 和 IMG_0001.jpg 撞成同一个文件。
+  String exportPathOf(MediaFile f, String dir) {
+    final rel = f.relPath;
+    final dot = rel.lastIndexOf('.');
+    final bare = dot > 0 ? rel.substring(0, dot) : rel;
+    final ext = dot > 0 ? rel.substring(dot).toLowerCase() : '';
+    final name = (ext == '.jpg' || ext == '.jpeg') ? bare : '${bare}_${ext.replaceAll('.', '')}';
+    return '$dir/$name.jpg';
+  }
+
+  String _exportStamp() {
+    final t = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}-${two(t.minute)}';
+  }
+
+  Future<void> _runExport(Job job) async {
+    if (!EnginePaths.coreAvailable) {
+      job.finish(JobState.unavailable, note: '没有找到引擎');
+      return;
+    }
+    final targets = exportTargets();
+    if (targets.isEmpty) {
+      job.finish(JobState.done, note: '这个范围内没有可导出的照片');
+      return;
+    }
+    final dir = exportDir ?? '${EnginePaths.home}/Pictures/相册导出/${_exportStamp()}';
+    exportDir = dir;
+    try {
+      await Directory(dir).create(recursive: true);
+    } catch (e) {
+      job.finish(JobState.error, note: '建目录失败：$e');
+      return;
+    }
+    exportZipPath = null;
+    exportFailed = 0;
+    exportInBytes = 0;
+    exportOutBytes = 0;
+
+    final pending = <MediaFile>[];
+    for (final f in targets) {
+      final out = File(exportPathOf(f, dir));
+      // 断点续传：上次已经写好的文件直接跳过，不再重复解码一遍
+      if (!(out.existsSync() && out.lengthSync() > 0)) pending.add(f);
+    }
+    final skipped = targets.length - pending.length;
+    job.update(
+        done: skipped,
+        total: targets.length,
+        note: '共 ${_fmtCount(targets.length)} 张 · 长边 ${exportPx == 0 ? '原尺寸' : '${exportPx}px'} · '
+            '质量 ${(exportQuality * 100).round()}%');
+    notifyListeners();
+    if (pending.isEmpty) {
+      job.finish(JobState.done, note: '这些照片已经导出过了');
+      return;
+    }
+
+    var done = skipped;
+    const chunk = 80; // 引擎一次读一批：进度更细，暂停也不会丢太多活
+    for (var i = 0; i < pending.length; i += chunk) {
+      if (job.shouldStop) break;
+      final end = i + chunk < pending.length ? i + chunk : pending.length;
+      final batch = pending.sublist(i, end);
+      Process process;
+      try {
+        process = await Process.start(EnginePaths.core, ['export'],
+            environment: EnginePaths.childEnv({
+              'PHOTOCORE_EXPORT_PX': '$exportPx',
+              'PHOTOCORE_EXPORT_Q': exportQuality.toStringAsFixed(2),
+              if (exportKeepMeta) 'PHOTOCORE_EXPORT_META': '1',
+            }));
+      } catch (e) {
+        job.finish(JobState.error, note: '启动引擎失败：$e');
+        return;
+      }
+      job.pids.add(process.pid);
+      var killed = false;
+      final stopWatch = Timer.periodic(const Duration(milliseconds: 300), (_) {
+        if (job.shouldStop && !killed) {
+          killed = true;
+          process.kill();
+        }
+      });
+      final sub = process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((line) {
+        final parts = line.split('\t');
+        if (parts.length < 3) return;
+        exportInBytes += int.tryParse(parts[1]) ?? 0;
+        final outBytes = int.tryParse(parts[2]) ?? 0;
+        if (outBytes <= 0) exportFailed++;
+        exportOutBytes += outBytes;
+        done++;
+        if (done % 5 == 0) {
+          job.update(
+              done: done,
+              note: '已写出 ${fmtBytes(exportOutBytes)} · 省下 ${(exportSavedRatio * 100).round()}%');
+        }
+        if (done % 40 == 0) notifyListeners();
+      });
+      process.stderr.drain<void>();
+      try {
+        for (final f in batch) {
+          process.stdin.writeln('${f.fullPath}\t${exportPathOf(f, dir)}');
+        }
+        await process.stdin.close();
+      } catch (_) {}
+      if (job.shouldStop) process.kill();
+      await sub.asFuture<void>().catchError((_) {});
+      stopWatch.cancel();
+      await process.exitCode.timeout(const Duration(seconds: 180), onTimeout: () {
+        process.kill();
+        return -1;
+      });
+      job.pids.remove(process.pid);
+      notifyListeners();
+    }
+
+    job.update(done: done, total: targets.length);
+    try {
+      File(_p('export-last.json')).writeAsStringSync(jsonEncode({
+        'at': DateTime.now().toIso8601String(),
+        'dir': dir,
+        'total': targets.length,
+        'inBytes': exportInBytes,
+        'outBytes': exportOutBytes,
+      }));
+    } catch (_) {}
+    final failedAll = done > 0 && exportOutBytes == 0;
+    job.finish(
+        job.shouldStop
+            ? JobState.paused
+            : (failedAll ? JobState.error : JobState.done),
+        note: job.shouldStop
+            ? '已暂停，继续会接着导出没写完的部分'
+            : failedAll
+                ? '导出失败：引擎没有写出文件，检查导出目录权限'
+                : '导出完成：${fmtBytes(exportInBytes)} → ${fmtBytes(exportOutBytes)}'
+                    '${exportFailed > 0 ? ' · $exportFailed 张失败' : ''}');
+    notifyListeners();
+  }
+
+  /// 把导出目录打成一个 zip，方便发给别人或传网盘。
+  Future<String?> makeExportZip() async {
+    final dir = exportDir;
+    if (dir == null || !Directory(dir).existsSync()) return null;
+    final stamp = dir.split('/').last.replaceAll(' ', '_').replaceAll(':', '');
+    final zip = '${EnginePaths.home}/Desktop/相册小帮手备份_$stamp.zip';
+    try {
+      final r = await Process.run('ditto', ['-c', '-k', '--norsrc', '--keepParent', dir, zip]);
+      if (r.exitCode != 0) return null;
+      exportZipPath = zip;
+      notifyListeners();
+      return zip;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 重开应用后把上次导出的体积/目录捡回来，卡片不会显示成“→ 0 B”。
+  void _restoreLastExport() {
+    try {
+      final f = File(_p('export-last.json'));
+      if (!f.existsSync()) return;
+      final j = jsonDecode(f.readAsStringSync());
+      if (j is! Map) return;
+      final dir = j['dir'] as String?;
+      if (dir != null && Directory(dir).existsSync()) exportDir = dir;
+      exportInBytes = (j['inBytes'] as num?)?.toInt() ?? 0;
+      exportOutBytes = (j['outBytes'] as num?)?.toInt() ?? 0;
+    } catch (_) {}
+  }
+
+  /// 读最近一次云端备份记录（由助手把压缩包传到网盘后写入）。
+  Future<void> refreshCloudBackup() async {
+    try {
+      final f = File(_p('cloud_backup.json'));
+      if (!f.existsSync()) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is Map<String, dynamic>) {
+        cloudBackup = j;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  // ---------- 人脸 ----------
+
+  Future<void> _loadClusters() async {
+    final file = File(_p('faces.json'));
+    if (!file.existsSync()) {
+      clusters = [];
+      return;
+    }
+    try {
+      final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final existing = files.map((f) => f.fullPath).toSet();
+      clusters = [
+        for (final c in data['clusters'] as List)
+          if ((c['files'] as List).where((p) => existing.contains(p)).isNotEmpty)
+            FaceCluster(c['id'] as int, c['count'] as int,
+                (c['files'] as List).map((e) => e as String).toList(),
+                cover: c['cover'] as String?),
+      ];
+    } catch (_) {
+      clusters = [];
+    }
+  }
+
+  Future<void> _runFace(Job job) async {
+    if (!EnginePaths.faceAvailable) {
+      job.finish(JobState.unavailable, note: '没有找到人脸分析引擎');
+      notifyListeners();
+      return;
+    }
+    if (root.isEmpty) {
+      job.finish(JobState.idle, note: '请先扫描照片');
+      notifyListeners();
+      return;
+    }
+    job.update(note: '正在启动分析引擎…');
+    Process process;
+    try {
+      process = await Process.start(EnginePaths.core, [
+        'face', '--root', root, '--db', EnginePaths.faceDb, '--out', _p('faces.json'),
+      ], environment: EnginePaths.childEnv());
+    } catch (e) {
+      job.finish(JobState.error, note: '人脸分析引擎启动失败：$e');
+      notifyListeners();
+      return;
+    }
+    job.pids.add(process.pid);
+    var finished = false;
+    var failure = '';
+    var stopped = false;
+    process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+      if (line.startsWith('PROGRESS ')) {
+        final parts = line.split(' ');
+        job.update(done: int.tryParse(parts[1]) ?? job.done, total: int.tryParse(parts[2]) ?? job.total);
+      } else if (line.startsWith('CURRENT ')) {
+        job.setCurrent(line.substring(8));
+      } else if (line.startsWith('PARTIAL ')) {
+        final parts = line.split(' ');
+        job.addRecent('已找到 ${parts[1]} 位人物');
+        unawaited(_loadClusters());
+        notifyListeners();
+      } else if (line.startsWith('STOPPED')) {
+        // 引擎收到暂停信号：这是中途停下，不是跑完
+        stopped = true;
+      } else if (line.startsWith('DONE ')) {
+        finished = true;
+      } else if (line.startsWith('ERROR ')) {
+        failure = line.substring(6);
+      }
+    });
+    // 引擎会输出大量警告，必须持续读走，否则管道满了引擎会被卡住；最后几行留作出错时的线索
+    final errTail = <String>[];
+    process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((l) {
+      if (l.trim().isNotEmpty) {
+        errTail.add(l.trim());
+        if (errTail.length > 3) errTail.removeAt(0);
+      }
+    });
+    // 暂停：结束进程，已分析的照片都保存在索引里，下次继续
+    Timer.periodic(const Duration(milliseconds: 300), (timer) {
+      if (job.shouldStop && !finished) {
+        stopped = true;
+        process.kill();
+        timer.cancel();
+      } else if (finished) {
+        timer.cancel();
+      }
+    });
+    final code = await process.exitCode;
+    job.pids.remove(process.pid);
+    job.setCurrent(null);
+    if (code == 2) {
+      job.finish(JobState.unavailable, note: failure);
+    } else if (stopped || job.shouldStop) {
+      // 先判暂停：引擎被信号打断时也可能补一行 DONE，别把它当成跑完
+      await _loadClusters();
+      job.finish(JobState.paused, note: '已暂停，下次从这里继续');
+    } else if (finished) {
+      await _loadClusters();
+      job.finish(JobState.done,
+          note: '${clusters.length} 位人物 · ${_fmtCount(clusters.fold<int>(0, (a, c) => a + c.count))} 张照片');
+    } else {
+      // 引擎自己挂了（比如依赖损坏）：明确告诉用户原因，不能显示成“已暂停”
+      final reason = failure.isNotEmpty ? failure : errTail.join(' / ');
+      job.finish(JobState.error, note: '人脸分析出错了：${reason.isEmpty ? '引擎意外退出（$code）' : reason}');
+    }
+    notifyListeners();
+  }
+
+  // ---------- 实验室：实况互转 ----------
+
+  bool motionRunning = false;
+  int motionDone = 0;
+  int motionTotal = 0;
+  String motionNote = '';
+  List<MotionConvertResult> motionResults = [];
+
+  /// 每次跑都在导出目录下开一个新时间戳文件夹，不覆盖上一次的产物。
+  String get defaultMotionDir {
+    final n = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${EnginePaths.home}/Pictures/相册导出/实况转换/'
+        '${n.year}${two(n.month)}${two(n.day)}_${two(n.hour)}${two(n.minute)}';
+  }
+
+  void _saveMotionLab() {
+    try {
+      final dir = motionResults.isEmpty ? null : motionResults.first.stillOut;
+      File(_p('motion_lab.json')).writeAsStringSync(jsonEncode({
+        'at': DateTime.now().toIso8601String(),
+        'note': motionNote,
+        'ok': motionResults.where((r) => r.ok).length,
+        'total': motionTotal,
+        'sample': dir,
+      }));
+    } catch (_) {}
+  }
+
+  /// 安卓 → 苹果：把动态照片拆成「静态图 + 视频」两个文件。
+  Future<void> runMotionSplit(List<MediaFile> items, {String? outDir, bool Function()? stopped}) async {
+    if (motionRunning) return;
+    final targets = items.where((f) => f.isMotion).toList();
+    final dir = outDir ?? defaultMotionDir;
+    motionRunning = true;
+    motionDone = 0;
+    motionTotal = targets.length;
+    motionResults = [];
+    motionNote = '正在拆出静态图与视频…';
+    notifyListeners();
+    var ok = 0;
+    for (final f in targets) {
+      if (stopped?.call() ?? false) break;
+      final r = await MotionLab.androidToApple(f.fullPath, dir);
+      if (r.ok) ok++;
+      motionResults.insert(0, r);
+      if (motionResults.length > 80) motionResults.removeLast();
+      motionDone++;
+      if (motionDone % 5 == 0) notifyListeners();
+    }
+    motionRunning = false;
+    motionNote = '完成：$ok / ${motionTotal} 张拆开 · 输出 $dir';
+    _saveMotionLab();
+    notifyListeners();
+  }
+
+  /// 苹果 → 安卓：把目录里同名的 jpg + mov 重新粘成动态照片。
+  /// 找不到配对的会明确列出来，不静默跳过。
+  Future<void> runMotionRebuild({String? dir, String? outName}) async {
+    if (motionRunning) return;
+    final src = Directory(dir ?? defaultMotionDir);
+    final out = '${src.path}/安卓动态照片';
+    motionRunning = true;
+    motionDone = 0;
+    motionTotal = 0;
+    motionResults = [];
+    motionNote = '正在合成动态照片…';
+    notifyListeners();
+    if (!src.existsSync()) {
+      motionRunning = false;
+      motionNote = '目录不存在：${src.path}';
+      notifyListeners();
+      return;
+    }
+    final files = src.listSync().whereType<File>().toList();
+    final movs = <String, String>{
+      for (final f in files)
+        if (f.path.toLowerCase().endsWith('.mov')) f.path.split('/').last.replaceAll(RegExp(r'\.mov$', caseSensitive: false), ''): f.path,
+    };
+    final jpgs = files.where((f) => RegExp(r'\.jpe?g$', caseSensitive: false).hasMatch(f.path)).toList();
+    motionTotal = jpgs.length;
+    var ok = 0;
+    for (final jpg in jpgs) {
+      final stem = jpg.path.split('/').last.replaceAll(RegExp(r'\.jpe?g$', caseSensitive: false), '');
+      final mov = movs[stem];
+      if (mov == null) {
+        motionResults.insert(0, MotionConvertResult(input: jpg.path, ok: false, message: '没有同名 .mov，跳过'));
+      } else {
+        final r = await MotionLab.appleToAndroid(jpg.path, mov, out);
+        if (r.ok) ok++;
+        motionResults.insert(0, r);
+      }
+      motionDone++;
+      if (motionResults.length > 80) motionResults.removeLast();
+      if (motionDone % 5 == 0) notifyListeners();
+    }
+    motionRunning = false;
+    motionNote = '完成：$ok / ${motionTotal} 张合成 · 输出 $out';
+    _saveMotionLab();
+    notifyListeners();
+  }
+
+  // ---------- 网盘上传队列 ----------
+
+  /// 待上传的包（应用负责打包 + 记账，真正传输由带网盘授权的助手动刀）。
+  List<Map<String, dynamic>> cloudQueue = [];
+
+  static String get cloudQueuePath => '${EnginePaths.supportDir}/cloud_upload_queue.json';
+
+  void _loadCloudQueue() {
+    try {
+      final f = File(cloudQueuePath);
+      if (!f.existsSync()) return;
+      final list = jsonDecode(f.readAsStringSync());
+      if (list is List) {
+        cloudQueue = [for (final e in list) if (e is Map) Map<String, dynamic>.from(e)];
+      }
+    } catch (_) {}
+  }
+
+  void _saveCloudQueue() {
+    try {
+      final tmp = File('${cloudQueuePath}.tmp');
+      tmp.writeAsStringSync(jsonEncode(cloudQueue));
+      tmp.renameSync(cloudQueuePath);
+    } catch (_) {}
+  }
+
+  /// 把一个包排进上传队列（同一路径不重复排）。
+  void enqueueUpload(String path, {String? note}) {
+    if (cloudQueue.any((e) => e['path'] == path)) return;
+    final f = File(path);
+    cloudQueue.add({
+      'path': path,
+      'name': path.split('/').last,
+      'bytes': f.existsSync() ? f.lengthSync() : 0,
+      'at': DateTime.now().toIso8601String(),
+      'status': 'pending',
+      if (note != null) 'note': note,
+    });
+    _saveCloudQueue();
+    notifyListeners();
+  }
+
+  /// 助手传完后标记（应用这边也认这条记录，避免重复传）。
+  void markUploaded(String path, {String? remote}) {
+    for (var i = 0; i < cloudQueue.length; i++) {
+      if (cloudQueue[i]['path'] == path) {
+        cloudQueue[i] = {...cloudQueue[i], 'status': 'uploaded', 'remote': remote ?? '', 'doneAt': DateTime.now().toIso8601String()};
+      }
+    }
+    _saveCloudQueue();
+    notifyListeners();
+  }
+
+  /// 打包任意目录成 zip（ditto，保留目录结构），返回包路径。
+  Future<String?> zipDir(String dir, {String? name}) async {
+    if (!Directory(dir).existsSync()) return null;
+    final stamp = DateTime.now().toIso8601String().substring(0, 16).replaceAll(RegExp(r'[-:T]'), '');
+    final zip = '${EnginePaths.home}/Desktop/${name ?? dir.split('/').last}_$stamp.zip';
+    try {
+      final r = await Process.run('ditto', ['-c', '-k', '--norsrc', '--keepParent', dir, zip]);
+      if (r.exitCode != 0) return null;
+      return zip;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ---------- 占用分析 ----------
+
+  // ---------- 缩略图缓存 ----------
+
+  static String get thumbDir => '${EnginePaths.supportDir}/thumbs';
+
+  // ---------- 视频时长 ----------
+
+  /// 抽帧时引擎会顺手回吐时长，存在一个小 JSON 里：网格右下角的 0:12 出自这里。
+  static String get videoMetaPath => '${EnginePaths.supportDir}/video_meta.json';
+
+  /// key = 视频完整路径，value = 毫秒
+  final Map<String, int> videoDurations = {};
+
+  void _loadVideoMeta() {
+    try {
+      final f = File(videoMetaPath);
+      if (!f.existsSync()) return;
+      final m = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+      videoDurations
+        ..clear()
+        ..addAll(m.map((k, v) => MapEntry(k, (v as num).toInt())));
+    } catch (_) {}
+  }
+
+  void _saveVideoMeta() {
+    if (videoDurations.isEmpty) return;
+    try {
+      final tmp = File('${videoMetaPath}.tmp');
+      tmp.writeAsStringSync(jsonEncode(videoDurations));
+      tmp.renameSync(videoMetaPath);
+    } catch (_) {}
+  }
+
+  /// 视频时长（毫秒），未知返回 null。
+  static int? durationOf(String fullPath) => _instance?.videoDurations[fullPath];
+
+
+  /// 缓存文件名：FNV-1a 32 位 + 路径长度。Dart 的 String.hashCode 不保证跨版本
+  /// 稳定，用它做磁盘缓存名会导致升级后整库缓存全部失效。
+  static String thumbName(String fullPath) {
+    var h = 0x811c9dc5;
+    for (final c in fullPath.codeUnits) {
+      h ^= c;
+      h = (h * 0x01000193) & 0xFFFFFFFF;
+    }
+    return '${h.toRadixString(16).padLeft(8, '0')}_${fullPath.length}';
+  }
+
+  static String thumbPathOf(String fullPath) => '$thumbDir/${thumbName(fullPath)}.jpg';
+
+  /// 某张照片的缓存缩略图路径（不存在就返回 null）
+  static String? thumbOf(String fullPath) {
+    final p = thumbPathOf(fullPath);
+    return File(p).existsSync() ? p : null;
+  }
+
+  static bool thumbExists(String fullPath) => File(thumbPathOf(fullPath)).existsSync();
+
+  /// 照片原件合计大小（不含索引/缓存）
+  int get totalPhotoBytes => files.fold<int>(0, (s, f) => s + f.size);
+
+  /// 体积最大的 N 个文件
+  List<MediaFile> biggestFiles([int n = 5]) {
+    final list = [...files]..sort((a, b) => b.size.compareTo(a.size));
+    return list.take(n).toList();
+  }
+
+  /// 正在运行的任务进程合计 CPU / 内存
+  ({double cpu, int memKb, int procs}) get engineUsage {
+    var c = 0.0;
+    var m = 0;
+    var n = 0;
+    for (final job in jobs.all) {
+      if (job.pids.isEmpty) continue;
+      c += job.cpu;
+      m += job.memKb;
+      n += job.pids.length;
+    }
+    return (cpu: c, memKb: m, procs: n);
+  }
+
+  /// 照片按后缀的体积分布，用于“空间去哪了”的粗分类
+  Map<String, int> get bytesByFormat {
+    final out = <String, int>{};
+    for (final f in files) {
+      out[f.suffix] = (out[f.suffix] ?? 0) + f.size;
+    }
+    final entries = out.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    return {for (final e in entries.take(6)) e.key: e.value};
+  }
+
+  /// 按“照片类型”分类的体积：普通图片 / 实况照片 / 视频。
+  /// 实况照片本身是 HEIC+一段 MOV，用户感知上是一张图，单独算一类。
+  Map<String, int> get bytesByKind {
+    var plain = 0, motion = 0, video = 0;
+    for (final f in files) {
+      if (f.isVideo) {
+        video += f.size;
+      } else if (f.isMotion) {
+        motion += f.size;
+      } else {
+        plain += f.size;
+      }
+    }
+    return {'普通图片': plain, '实况照片': motion, '视频': video};
+  }
+
+  /// 按年：每年的体积和数量，用于“哪一年占得最多”。
+  List<MapEntry<String, int>> bytesByYear({int n = 40}) {
+    final out = <String, int>{};
+    for (final f in files) {
+      final k = '${f.effectiveDate.year}';
+      out[k] = (out[k] ?? 0) + f.size;
+    }
+    final e = out.entries.toList()..sort((a, b) => b.key.compareTo(a.key));
+    return e.take(n).toList();
+  }
+
+  /// 按年月：最近 n 个月，顺带给出每月张数。
+  List<({String month, int bytes, int count})> bytesByMonth({int n = 12}) {
+    final bytes = <String, int>{};
+    final count = <String, int>{};
+    for (final f in files) {
+      final d = f.effectiveDate;
+      final k = '${d.year}-${d.month.toString().padLeft(2, '0')}';
+      bytes[k] = (bytes[k] ?? 0) + f.size;
+      count[k] = (count[k] ?? 0) + 1;
+    }
+    final keys = bytes.keys.toList()..sort((a, b) => b.compareTo(a));
+    return [for (final k in keys.take(n)) (month: k, bytes: bytes[k]!, count: count[k]!)];
+  }
+
+  /// 按拍摄设备：型号（没有型号就用品牌），回答“哪个设备拍的最占空间”。
+  List<MapEntry<String, int>> bytesByDevice({int n = 5}) {
+    final out = <String, int>{};
+    for (final f in files) {
+      if (f.isVideo) continue;
+      final d = (f.model?.trim().isNotEmpty ?? false)
+          ? f.model!.trim()
+          : ((f.make?.trim().isNotEmpty ?? false) ? f.make!.trim() : '未知设备');
+      out[d] = (out[d] ?? 0) + f.size;
+    }
+    final e = out.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    return e.take(n).toList();
+  }
+
+  /// 有定位信息的照片数，以及大致覆盖的城市数（0.5° 网格 ≈ 50km 粗聚类）。
+  ({int located, int grids}) get geoCoverage {
+    var located = 0;
+    final grids = <String>{};
+    for (final f in files) {
+      if (f.gpsLat == null || f.gpsLon == null) continue;
+      located++;
+      grids.add('${(f.gpsLat! * 2).round()},${(f.gpsLon! * 2).round()}');
+    }
+    return (located: located, grids: grids.length);
+  }
+
+  /// 按一级子目录分组的体积（前 n 个）。用户问“占用到底花在哪”，
+  /// 格式只能回答一半，另一半是“哪个文件夹占得最多”。
+  List<MapEntry<String, int>> bytesByFolder([int n = 5]) {
+    final out = <String, int>{};
+    final base = root.isEmpty ? '' : (root.endsWith('/') ? root : '$root/');
+    for (final f in files) {
+      var rel = f.fullPath;
+      if (base.isNotEmpty && rel.startsWith(base)) rel = rel.substring(base.length);
+      final seg = rel.split('/');
+      // 直接躺在根目录的照片单独归一类，否则会被并进“其他”
+      final key = seg.length <= 1 ? '（根目录）' : seg.first;
+      out[key] = (out[key] ?? 0) + f.size;
+    }
+    final entries = out.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    return entries.take(n).toList();
+  }
+
+  // ---------- 设置：空间占用与清空 ----------
+
+  /// 各项占用空间。索引和识别结果可以清理；照片原件不属于这里，只做展示。
+  Future<List<StorageItem>> storageItems() async {
+    Future<int> size(String p) async {
+      try {
+        return await File(p).length();
+      } catch (_) {
+        return 0;
+      }
+    }
+    Future<int> dirSize(String p) async {
+      try {
+        var total = 0;
+        await for (final e in Directory(p).list(recursive: true, followLinks: false)) {
+          if (e is File) {
+            try {
+              total += await e.length();
+            } catch (_) {}
+          }
+        }
+        return total;
+      } catch (_) {
+        return 0;
+      }
+    }
+    final dir = EnginePaths.supportDir;
+    final items = [
+      StorageItem('照片索引', await size('$dir/scan-cache.json'), hint: '文件名、时间、尺寸等', key: 'index'),
+      StorageItem('相似度特征', await size('$dir/hashes.json'), key: 'hashes'),
+      StorageItem('图中文字',
+          await size('$dir/ocr.json') + await size('$dir/ocr.backup.json'), key: 'ocr'),
+      StorageItem('缩略图缓存', await dirSize(thumbDir), hint: '让浏览滚动更快，删了会自动重建', key: 'thumbs'),
+      StorageItem('人脸分析结果', await size('$dir/faces.json') + await size(EnginePaths.faceDb),
+          isCache: false,
+          hint: '只删人脸库，索引和缩略图保留',
+          key: 'faces'),
+      StorageItem('人脸封面', await dirSize('$dir/face_covers'),
+          isCache: false, hint: '删了会回落到照片原图', key: 'covers'),
+      StorageItem('其他', await size('$dir/jobs.json') + await size('$dir/people.json') + await size('$dir/settings.json')),
+      // 导出的压缩副本可能好几个 GB，放在照片库旁边，用户容易忘了它还占着盘
+      StorageItem('导出副本', await dirSize('${EnginePaths.home}/Pictures/相册导出'),
+          isCache: false, hint: '导出的压缩副本，删了不影响原图', key: 'export'),
+    ];
+    final originals = files.fold<int>(0, (s, f) => s + f.size);
+    return [
+      ...items,
+      StorageItem('照片原件', originals, isCache: false, hint: '${_fmtCount(files.length)} 个文件，不会被清理'),
+    ];
+  }
+
+  bool get canClearCache => !jobs.jobs.values.any((j) => j.isRunning);
+
+  /// 只清某一项，保留其它数据和界面状态——不会退回首页。
+  /// key: index / hashes / ocr / thumbs / faces
+  Future<bool> clearStorage(String key) async {
+    if (!canClearCache) return false;
+    final dir = EnginePaths.supportDir;
+    Future<void> delFile(String p) async {
+      try {
+        final f = File(p);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+
+    Future<void> delDir(String p) async {
+      try {
+        final d = Directory(p);
+        if (await d.exists()) await d.delete(recursive: true);
+      } catch (_) {}
+    }
+
+    switch (key) {
+      case 'index':
+        await delFile('$dir/scan-cache.json');
+        indexCreatedAt = null;
+        loadedFromCache = false;
+        lastScanMessage = null;
+        break;
+      case 'hashes':
+        await delFile('$dir/hashes.json');
+        similarity.hashes.clear();
+        _duplicateGroups = [];
+        duplicatesReady = false;
+        jobs.reset(JobKind.similarity);
+        break;
+      case 'ocr':
+        await delFile('$dir/ocr.json');
+        await delFile('$dir/ocr.backup.json');
+        ocr.clear();
+        ocrCount = 0;
+        jobs.reset(JobKind.ocr);
+        break;
+      case 'thumbs':
+        await delDir(thumbDir);
+        break;
+      case 'covers':
+        await delDir('$dir/face_covers');
+        break;
+      case 'export':
+        await delDir('${EnginePaths.home}/Pictures/相册导出');
+        exportDir = null;
+        break;
+      case 'faces':
+        await delFile('$dir/faces.json');
+        await delFile('$dir/people.json');
+        await delDir('$dir/face_covers');
+        for (final suffix in ['', '-wal', '-shm']) {
+          await delFile('${EnginePaths.faceDb}$suffix');
+        }
+        clusters = [];
+        jobs.reset(JobKind.face);
+        break;
+      default:
+        return false;
+    }
+    _saveSettings();
+    notifyListeners();
+    return true;
+  }
+
+  /// 清空索引和识别结果（不动照片原图，也不动人脸分析库，除非 [includeFace]）。
+  /// 返回是否成功；有任务在运行时不会执行。
+  Future<bool> clearCache({bool includeFace = false}) async {
+    if (!canClearCache) return false;
+    for (final name in ['scan-cache.json', 'hashes.json', 'ocr.json', 'faces.json', 'people.json', 'jobs.json']) {
+      try {
+        final f = File(_p(name));
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+    for (final d in [thumbDir, '${EnginePaths.supportDir}/face_covers']) {
+      try {
+        final dir = Directory(d);
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } catch (_) {}
+    }
+    if (includeFace) {
+      for (final name in [EnginePaths.faceDb, '${EnginePaths.faceDb}-wal', '${EnginePaths.faceDb}-shm']) {
+        try {
+          final f = File(name);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+    }
+    files = [];
+    _cache.clear();
+    similarity.hashes.clear();
+    ocr.clear();
+    clusters = [];
+    _duplicateGroups = [];
+    duplicatesReady = false;
+    loadedFromCache = false;
+    indexCreatedAt = null;
+    indexUpdatedAt = null;
+    lastScanMessage = null;
+    for (final k in JobKind.values) {
+      jobs.reset(k);
+    }
+    _saveSettings();
+    notifyListeners();
+    return true;
+  }
+
+  /// 出厂化：把应用生成的一切都删掉、设置回默认、回到第一次打开的样子。
+  /// 比「清空缓存」多清：人物与人物名字、人脸库、导出副本、网盘备份记录、
+  /// ocr 备份文件、jobs、以及 settings.json（主题、自动分析开关、照片文件夹）
+  /// —— 清完会走引导页，并重新弹「准备工作」面板。
+  Future<bool> factoryReset() async {
+    if (!canClearCache) return false;
+    final dir = EnginePaths.supportDir;
+    Future<void> delFile(String p) async {
+      try {
+        final f = File(p);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+
+    Future<void> delDir(String p) async {
+      try {
+        final d = Directory(p);
+        if (await d.exists()) await d.delete(recursive: true);
+      } catch (_) {}
+    }
+
+    for (final name in [
+      'scan-cache.json',
+      'hashes.json',
+      'ocr.json',
+      'ocr.backup.json',
+      'faces.json',
+      'people.json',
+      'jobs.json',
+      'cloud_backup.json',
+      'settings.json',
+    ]) {
+      await delFile('$dir/$name');
+    }
+    for (final d in [thumbDir, '$dir/face_covers', '${EnginePaths.home}/Pictures/相册导出']) {
+      await delDir(d);
+    }
+    for (final suffix in ['', '-wal', '-shm']) {
+      await delFile('${EnginePaths.faceDb}$suffix');
+    }
+
+    // 内存状态全部清掉
+    root = '';
+    files = [];
+    _cache.clear();
+    similarity.hashes.clear();
+    ocr.clear();
+    clusters = [];
+    _duplicateGroups = [];
+    duplicatesReady = false;
+    loadedFromCache = false;
+    indexCreatedAt = null;
+    indexUpdatedAt = null;
+    lastScanMessage = null;
+    exportDir = null;
+    cloudBackup = null;
+
+    // 设置回默认（等于第一次装好）
+    autoAnalyze = false;
+    autoThumbs = false;
+    accuratePhotos = false;
+    themeMode = 'system';
+    photoKind = 'all';
+    byDay = true;
+    parallelism = 0;
+    exportScope = 'all';
+    exportYear = null;
+    exportCluster = null;
+    exportPx = 2048;
+    exportQuality = 0.85;
+    exportKeepMeta = true;
+    ocrCount = 0;
+    setupPrompt = true;
+    section = Section.photos;
+    selectedPath = null;
+
+    for (final k in JobKind.values) {
+      jobs.reset(k);
+    }
+    _saveSettings();
+    await jobs.save();
+    notifyListeners();
+    return true;
+  }
+
+  /// 上次退出时可能遗留的助手进程：启动时清掉，避免它们在后台白跑。
+  /// 只动「父进程已经是 1（被 launchd 过继）」的孤儿，不碰用户自己在终端里跑的引擎。
+  Future<void> _killOrphanHelpers() async {
+    if (!Platform.isMacOS && !Platform.isLinux) return;
+    for (final pattern in ['PhotoIndex/bin/ocr_helper', 'PhotoIndex/bin/hash_helper', 'PhotoIndex/export_faces.py']) {
+      try {
+        await Process.run('pkill', ['-f', pattern]);
+      } catch (_) {}
+    }
+    try {
+      final core = EnginePaths.core;
+      final r = await Process.run('ps', ['-A', '-o', 'pid=,ppid=,command=']);
+      for (final line in const LineSplitter().convert(r.stdout as String)) {
+        final t = line.trim();
+        if (!t.contains(core)) continue;
+        final parts = t.split(RegExp(r'\s+'));
+        if (parts.length < 4) continue;
+        final pid = int.tryParse(parts[0]);
+        final ppid = int.tryParse(parts[1]);
+        if (pid == null || ppid != 1) continue;
+        // 只清我们自己的子命令，别误伤 bench / 用户手动跑的其它命令
+        final sub = parts[3];
+        if (!const {'face', 'thumb', 'ocr', 'export', 'hash'}.contains(sub)) continue;
+        try {
+          Process.killPid(pid, ProcessSignal.sigkill);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _writeJson(String path, Object data) async {
+    try {
+      await File(path).writeAsString(jsonEncode(data));
+    } catch (_) {}
+  }
+}
