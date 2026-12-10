@@ -97,9 +97,9 @@ macos/                   Swift：窗口与引擎加载
 
 到 [Releases](../../releases) 下载对应平台的包：
 
-- Android：`相册小帮手-android-v0.6.5-arm64.apk`（arm64-v8a，覆盖旧版用 `adb install -r -d`）
-- iOS：`相册小帮手-ios-0.6.5-unsigned.ipa`（未签名，需自签或用 Xcode 侧载）
-- macOS：`相册小帮手-macOS-0.6.5.zip`（解压拖进「应用程序」；首次打开要右键 → 打开）
+- Android：`photo-index-android-arm64-v0.6.5.apk`（arm64-v8a，覆盖旧版用 `adb install -r -d`）
+- iOS：`photo-index-ios-v0.6.5-unsigned.ipa`（未签名，需自签或用 Xcode 侧载）
+- macOS：`photo-index-macos-v0.6.5.zip`（解压拖进「应用程序」；首次打开要右键 → 打开）
 
 ## 自己编译
 
