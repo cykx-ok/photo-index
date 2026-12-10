@@ -1,6 +1,17 @@
 # 相册小帮手 · Photo Index
 
-**手机相册快撑爆了？把照片原样搬到电脑，顺手变成一个能搜的相册。** 原图一张不删不改，所有识别都在你自己电脑上跑：不联网、不上传、不注册。
+**手机相册快撑爆了？把照片（连同实况）原样搬到电脑，顺手变成一个能搜的相册。**
+一张原图都不删不改，所有识别都跑在你自己电脑和手机上：不联网、不上传、不注册。
+
+[![release](https://img.shields.io/github/v/release/cykx-ok/photo-index?label=release&color=5b5bd6)](https://github.com/cykx-ok/photo-index/releases)
+[![downloads](https://img.shields.io/github/downloads/cykx-ok/photo-index/total?label=downloads&color=5b5bd6)](https://github.com/cykx-ok/photo-index/releases)
+[![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Android%20%7C%20iOS-5b5bd6)](https://github.com/cykx-ok/photo-index/releases)
+[![license](https://img.shields.io/github/license/cykx-ok/photo-index?color=5b5bd6)](LICENSE)
+[![local](https://img.shields.io/badge/100%25%20local-no%20upload-3fbf7f)](#%E6%95%B0%E6%8D%AE%E6%94%BE%E5%9C%A8%E5%93%AA)
+
+![演示：照片时间轴 → 人物聚类 → 图中文字搜索 → 导出压缩](screenshots/demo.gif)
+
+<sub>2 倍速 8 秒循环（820 px / 0.7 MB）。完整 19 秒：[demo-macos-v0.6.5.mp4](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-demo-macos-v0.6.5.mp4)</sub>
 
 ## 下载
 
@@ -20,11 +31,19 @@
 
 首次打开会申请相册读取权限，然后在你本机建索引：1 万张大约几分钟，之后冷启动 1 秒内可用。
 
-## 看 20 秒演示
+## English
 
-[![演示视频](screenshots/mac-00-演示封面.jpg)](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-demo-macos-v0.6.5.mp4)
+A local-first photo library for macOS, Android and iOS. Point it at a folder and it turns tens of thousands of photos into something you can actually search — offline, no server, no account.
 
-点封面看视频（19 秒 / 0.7 MB）：照片时间轴 → 人物聚类 → 图中文字搜索 → 导出压缩。
+- **Face clustering** — YuNet detection + ArcFace R50 (512-d) embeddings, average-linkage clustering; rename or hide anyone.
+- **OCR search** — text inside photos via the system OCR engine, persisted to disk, AND-matching across words, hit snippets highlighted.
+- **Live Photos** — understands both the Apple pairing (HEIC + MOV) and the Android "video appended to JPEG" container, and converts between them byte-for-byte.
+- **Duplicate cleanup** — 9×8 dHash buckets + Hamming distance grouping for bursts and re-saves.
+- **Space control** — export compressed copies (2048 px / q0.85 ≈ 17% of the original) with EXIF preserved, then zip the batch for a NAS or cloud drive.
+
+Downloads: [macOS dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [Android apk](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-android-arm64-v0.6.5.apk) · [iOS ipa, unsigned](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-ios-v0.6.5-unsigned.ipa)
+
+Build from source: [BUILD.md](BUILD.md) · Architecture and thresholds: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## 三个最要命的问题
 
@@ -101,6 +120,23 @@ iPhone 的 Live Photo 是一张 HEIC + 一段 3 秒 MOV，靠文件里的配对�
 | 实况照片 | 识别 iOS / Android 两种实况封装，实况 ↔ 动态照片互转 |
 | 空间治理 | 占用分析（类型 / 年份 / 月份 / 设备 / 地点）、缩略图缓存统计、按组清理、导出压缩、本地备份 zip |
 | 索引维护 | 冷启动直接读缓存（Mac ≈1.0 s），可一键清空缓存 / 重建索引 |
+
+## 和别的方案比
+
+只比「能力有没有、装起来要不要服务器」，不比谁的 AI 更聪明。按各自官方文档整理（2025-12），有出入以官方为准。
+
+| | 相册小帮手 | Apple 照片 | Immich | PhotoPrism |
+|---|---|---|---|---|
+| 跑在哪 | 本机 App，**不需要服务器** | Apple 设备 | 自建服务器（Docker） | 自建服务器（Docker） |
+| 平台 | macOS / Android / iOS | Apple 生态 | Web + iOS / Android | Web（PWA） |
+| 装起来要多久 | 下载 → 拖进「应用程序」 | 系统自带 | 备机器、装 Docker、配数据库 | 同左，还要配索引与转码 |
+| 实况照片 | Apple 与 Android 两种封装都认，可互转 | 原生 | 保留 iOS Live Photo，可自动配对 | 支持 Live Photo 与安卓 Motion Photo |
+| 图中文字搜索 | 有（系统 OCR，离线） | 有（实况文本） | 有（v2.2.0 起） | 未内置 OCR 文字搜索 |
+| 人脸分组 | 有 | 有 | 有 | 有 |
+| 数据会不会出本机 | 不出 | iCloud 可选 | 出到你自己的服务器 | 出到你自己的服务器 |
+| 适合谁 | 只想把手机清空、在电脑上找得到图的人 | 全家都是 Apple 设备 | 有 NAS、愿意运维的人 | 同左，且更看重浏览体验 |
+
+**一句话**：Immich / PhotoPrism 是「自建一个云相册」，你出服务器；这个是「一台电脑或手机就够」，你只出一次下载。
 
 ## 技术架构
 
