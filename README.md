@@ -227,7 +227,7 @@ macos/                   Swift：窗口与引擎加载
 
 ## 许可
 
-代码以 MIT 发布，见 [LICENSE](LICENSE)。
+代码以 MIT 发布，见 [LICENSE](LICENSE)；模型与第三方运行时另见 [NOTICE.md](NOTICE.md)。
 
 模型与第三方运行时**不在本仓库**，使用时请遵守各自许可：
 
