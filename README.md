@@ -22,7 +22,7 @@
 
 ## 看 20 秒演示
 
-[![演示视频](screenshots/mac-01-照片页.jpg)](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-demo-macos-v0.6.5.mp4)
+[![演示视频](screenshots/mac-00-演示封面.jpg)](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-demo-macos-v0.6.5.mp4)
 
 点封面看视频（19 秒 / 0.7 MB）：照片时间轴 → 人物聚类 → 图中文字搜索 → 导出压缩。
 
