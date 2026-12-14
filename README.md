@@ -6,7 +6,9 @@
 
 **简体中文** ｜ [English](#english)
 
-![人物页：156 位人物按人脸自动聚类，可命名、可隐藏截图](screenshots/caiyu-people.png)
+![示意图：同一个人的照片按人脸自动聚成一组](screenshots/people-diagram.png)
+
+> 上图是示意图，卡片与头像为占位图形；真实界面里显示的是你自己的头像网格，只在本机。
 
 ---
 
