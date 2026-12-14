@@ -12,8 +12,51 @@ import 'views.dart';
 
 void main() => runApp(const PhotoIndexApp());
 
+ThemeData _desktopTheme(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final colors = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF485BD6),
+    brightness: brightness,
+  ).copyWith(
+    primary: dark ? const Color(0xFFB5C4FF) : const Color(0xFF354EC4),
+    surface: dark ? const Color(0xFF17191F) : Colors.white,
+    surfaceContainerLow: dark ? const Color(0xFF1E2129) : const Color(0xFFF6F7FB),
+    surfaceContainerHigh: dark ? const Color(0xFF2C303C) : const Color(0xFFEEF1F7),
+    outline: dark ? const Color(0xFFA9B0C1) : const Color(0xFF60697B),
+  );
+  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+  return ThemeData(
+    colorScheme: colors,
+    useMaterial3: true,
+    scaffoldBackgroundColor: colors.surface,
+    dividerTheme: DividerThemeData(color: colors.outlineVariant.withValues(alpha: 0.5), thickness: 1),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: shape)),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(shape: shape, side: BorderSide(color: colors.outlineVariant))),
+    snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: shape),
+    tooltipTheme: const TooltipThemeData(waitDuration: Duration(milliseconds: 450)),
+  );
+}
+
+class _LibraryMark extends StatelessWidget {
+  final double size;
+  const _LibraryMark(this.size);
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(colors: [Color(0xFF397EEB), Color(0xFF6244CD)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      borderRadius: BorderRadius.circular(size * 0.28),
+    ),
+    child: Icon(Icons.photo_library_rounded, size: size * 0.58, color: Colors.white),
+  );
+}
+
 class PhotoIndexApp extends StatelessWidget {
   const PhotoIndexApp({super.key});
+  static final _light = _desktopTheme(Brightness.light);
+  static final _dark = _desktopTheme(Brightness.dark);
 
   @override
   Widget build(BuildContext context) {
@@ -22,8 +65,8 @@ class PhotoIndexApp extends StatelessWidget {
       builder: (context, _) => MaterialApp(
       title: '相册小帮手',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF5B6BFF)), useMaterial3: true),
-      darkTheme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF8E9BFF), brightness: Brightness.dark), useMaterial3: true),
+      theme: _light,
+      darkTheme: _dark,
       themeMode: switch (appState.themeMode) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
@@ -47,6 +90,22 @@ class _Shell extends StatefulWidget {
 
 class _ShellState extends State<_Shell> with WidgetsBindingObserver {
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+  Timer? _debounce;
+
+  void _searchChanged(String value) {
+    _debounce?.cancel();
+    if (value.trim().isEmpty) {
+      appState.query = '';
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 120), () => appState.query = value);
+    }
+  }
+
+  void _clearSearch() {
+    _search.clear();
+    _searchChanged('');
+  }
 
   /// 按天视图：滚到哪天显示在日期胶囊上，点胶囊打开日历跳过去。
   final GlobalKey<DaysViewState> _daysKey = GlobalKey<DaysViewState>();
@@ -60,6 +119,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     appState.addListener(_rebuild);
     jobs.addListener(_rebuild);
+    if (appState.loaded) return;
     appState.load().then((_) {
       // 已有相似度结果：在后台把重复/连拍分组准备好
       if (appState.similarity.hashes.length > 1) appState.refreshDuplicates();
@@ -69,6 +129,10 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
 
   void _rebuild() {
     if (!mounted) return;
+    if (appState.files.isEmpty && _search.text.isNotEmpty) {
+      _debounce?.cancel();
+      _search.clear();
+    }
     setState(() {});
     _maybeShowSetup();
   }
@@ -119,6 +183,9 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     unawaited(appState.shutdownWorkers());
     appState.removeListener(_rebuild);
     jobs.removeListener(_rebuild);
+    _debounce?.cancel();
+    _searchFocus.dispose();
+    _currentDay.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -127,7 +194,10 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     Navigator.of(context).push(PageRouteBuilder<void>(
       opaque: false,
       barrierColor: Colors.black,
-      pageBuilder: (_, _, _) => BigPicture(item: f),
+      pageBuilder: (_, _, _) => BigPicture(item: f, files: switch (appState.section) {
+        Section.photos || Section.text => appState.visible,
+        _ => const [],
+      }),
       transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
     ));
   }
@@ -178,13 +248,21 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
         Expanded(
           child: Row(children: [
             _Sidebar(),
-            Expanded(
-              child: Column(children: [
-                _Header(controller: _search),
+            Expanded(child: CallbackShortcuts(
+              bindings: {
+                if (appState.section == Section.photos || appState.section == Section.text)
+                  const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+                    _searchFocus.requestFocus();
+                    _search.selection = TextSelection(baseOffset: 0, extentOffset: _search.text.length);
+                  },
+              },
+              child: Focus(autofocus: true, child: Column(children: [
+                _Header(controller: _search, focus: _searchFocus, onChanged: _searchChanged, onClear: _clearSearch),
                 Expanded(child: _body()),
-              ]),
-            ),
-            if (appState.selectedPath != null) _Inspector(onOpen: _open, onPlayMotion: _playMotion, onToast: _toast),
+              ])),
+            )),
+            if (appState.selectedPath != null && const [Section.photos, Section.text, Section.people, Section.similar].contains(appState.section))
+              _Inspector(onOpen: _open, onPlayMotion: _playMotion, onToast: _toast),
           ]),
         ),
       ]),
@@ -198,10 +276,22 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
       Section.photos => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           _photosToolbar(context),
           Expanded(
-            child: appState.byDay
+            child: visible.isEmpty
+                ? InfoCard(
+                    icon: Icons.search_off_rounded,
+                    title: appState.query.trim().isEmpty ? '此分类下暂无照片或视频' : '没有找到匹配的项目',
+                    body: '试试更短的文件名、拍摄年份或设备名称，也可以切换到全部类型。',
+                    actionLabel: '显示全部',
+                    onAction: () {
+                      _clearSearch();
+                      appState.setPhotoKind('all');
+                    },
+                  )
+                : appState.byDay
                 ? DaysView(
                     key: _daysKey,
                     files: visible,
+                    thumbnailExtent: appState.thumbnailExtent,
                     selectedPath: appState.selectedPath,
                     onSelect: onSelect,
                     onOpen: _open,
@@ -209,6 +299,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
                   )
                 : PhotoGrid(
                     files: visible,
+                    thumbnailExtent: appState.thumbnailExtent,
                     selectedPath: appState.selectedPath,
                     onSelect: onSelect,
                     onOpen: _open,
@@ -217,7 +308,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
         ]),
       Section.people => PeopleView(state: appState, onOpen: _open),
       Section.similar => SimilarView(state: appState, onOpen: _open),
-      Section.text => TextView(state: appState, onOpen: _open),
+      Section.text => TextView(state: appState, onOpen: _open, onClear: _clearSearch),
       Section.export => ExportView(state: appState, onToast: _toast),
       Section.lab => LabView(state: appState, onToast: _toast),
       Section.tasks => const _TasksView(),
@@ -229,25 +320,31 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
   Widget _photosToolbar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final state = appState;
+    final filters = {
+      'all': '全部 ${fmt(state.files.length)}',
+      'image': '照片 ${fmt(state.imageCount)}',
+      'video': '视频 ${fmt(state.videoCount)}',
+      'motion': '实况 ${fmt(state.motionCount)}',
+    };
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
       child: Wrap(
-        spacing: 12,
-        runSpacing: 8,
+        spacing: 6,
+        runSpacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          SegmentedButton<String>(
-            showSelectedIcon: false,
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
-            segments: [
-              ButtonSegment(value: 'all', label: Text('全部 ${fmt(state.files.length)}')),
-              ButtonSegment(value: 'image', label: Text('照片 ${fmt(state.imageCount)}')),
-              ButtonSegment(value: 'video', label: Text('视频 ${fmt(state.videoCount)}')),
-              ButtonSegment(value: 'motion', label: Text('实况 ${fmt(state.motionCount)}')),
-            ],
-            selected: {state.photoKind},
-            onSelectionChanged: (v) => state.setPhotoKind(v.first),
-          ),
+          for (final filter in filters.entries)
+            ChoiceChip(
+              label: Text(filter.value),
+              selected: state.photoKind == filter.key,
+              onSelected: (_) => state.setPhotoKind(filter.key),
+              visualDensity: VisualDensity.compact,
+              showCheckmark: false,
+              side: BorderSide.none,
+              backgroundColor: scheme.surfaceContainerLow,
+              selectedColor: scheme.primary,
+              labelStyle: TextStyle(fontSize: 13, color: state.photoKind == filter.key ? scheme.onPrimary : scheme.onSurfaceVariant),
+            ),
           SegmentedButton<bool>(
             showSelectedIcon: false,
             style: const ButtonStyle(visualDensity: VisualDensity.compact),
@@ -258,7 +355,17 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
             selected: {state.byDay},
             onSelectionChanged: (v) => state.setByDay(v.first),
           ),
-          if (state.byDay)
+          PopupMenuButton<double>(
+            tooltip: '缩略图大小',
+            initialValue: state.thumbnailExtent,
+            onSelected: state.setThumbnailExtent,
+            icon: const Icon(Icons.photo_size_select_large_rounded, size: 19),
+            itemBuilder: (_) => [
+              for (final option in const {120: '紧凑', 180: '适中', 260: '大图'}.entries)
+                CheckedPopupMenuItem(value: option.key.toDouble(), checked: option.key == state.thumbnailExtent, child: Text(option.value)),
+            ],
+          ),
+          if (state.byDay && state.visible.isNotEmpty)
             ValueListenableBuilder<DateTime?>(
               valueListenable: _currentDay,
               builder: (context, d, _) => Tooltip(
@@ -311,22 +418,47 @@ class _Welcome extends StatefulWidget {
   State<_Welcome> createState() => _WelcomeState();
 }
 
+Future<void> _chooseFolder(BuildContext context, TextEditingController controller) async {
+  try {
+    final path = await const MethodChannel('photo_index/folders').invokeMethod<String>('choose');
+    if (context.mounted && path != null) controller.text = path;
+  } on Exception {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('无法打开文件夹选择器，请直接粘贴路径')));
+    }
+  }
+}
+
 class _WelcomeState extends State<_Welcome> {
-  late final _controller = TextEditingController(text: appState.root.isNotEmpty ? appState.root : '${EnginePaths.home}/Pictures/相册');
+  late final _controller = TextEditingController(text: appState.root);
   bool _checking = false;
   String _hint = '';
 
+  Future<void> _browse() async {
+    final previous = _controller.text;
+    await _chooseFolder(context, _controller);
+    if (mounted && previous != _controller.text) setState(() => _hint = '');
+  }
+
   Future<void> _start() async {
+    if (_checking || jobs[JobKind.scan].isRunning) return;
     final path = _controller.text.trim();
     setState(() { _checking = true; _hint = ''; });
-    if (!Directory(path).existsSync()) {
-      setState(() { _checking = false; _hint = '找不到这个文件夹，请检查路径'; });
-      return;
-    }
-    await appState.setRoot(path);
-    await jobs.start(JobKind.scan);
-    if (mounted && appState.files.isEmpty && jobs[JobKind.scan].state == JobState.done) {
-      setState(() { _checking = false; _hint = '这个文件夹里没有找到照片或视频，请换一个文件夹'; });
+    try {
+      if (path.isEmpty || !await Directory(path).exists()) {
+        _hint = path.isEmpty ? '请先选择照片所在的文件夹' : '找不到这个文件夹，请检查路径';
+        return;
+      }
+      if (!mounted) return;
+      await appState.setRoot(path);
+      await jobs.start(JobKind.scan);
+      if (jobs[JobKind.scan].state == JobState.done && appState.files.isEmpty) {
+        _hint = '未找到照片或视频，请检查读取权限或换一个文件夹';
+      }
+    } on FileSystemException {
+      _hint = '无法读取文件夹或保存索引，请检查权限和磁盘空间后重试';
+    } finally {
+      if (mounted) setState(() => _checking = false);
     }
   }
 
@@ -340,46 +472,45 @@ class _WelcomeState extends State<_Welcome> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final job = jobs[JobKind.scan];
-    final scanning = job.isBusy;
+    final message = _hint.isNotEmpty ? _hint : job.state == JobState.error ? '扫描失败，请检查文件夹读取权限后重试' : '';
     return Scaffold(
+      backgroundColor: scheme.surfaceContainerLow,
       body: Center(
-        child: SizedBox(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Container(
           width: 520,
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.55)),
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 32, offset: const Offset(0, 10))],
+          ),
           child: Padding(
             padding: const EdgeInsets.all(40),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Container(
-                width: 88,
-                height: 88,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [scheme.primary, scheme.tertiary], begin: Alignment.topLeft, end: Alignment.bottomRight),
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: const Icon(Icons.photo_library_rounded, size: 44, color: Colors.white),
-              ),
-              const SizedBox(height: 28),
-              Text('相册小帮手', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
+              const Align(alignment: Alignment.centerLeft, child: _LibraryMark(60)),
+              const SizedBox(height: 22),
+              Text(job.isBusy ? '正在整理你的相册' : '从一个照片文件夹开始', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               Text(
-                  appState.root.isEmpty
-                      ? '只读取照片，不修改原图。识别实况、按人物分组、搜索图片里的文字。第一次需要为照片建立索引，之后打开就能直接用。'
-                      : '索引已清空。重新扫描后会再建一份索引，照片原图不受影响。',
+                  '自动整理子文件夹里的照片和视频，按日期浏览，也能按人物或图中文字查找。',
                   style: TextStyle(color: scheme.outline, fontSize: 15, height: 1.5)),
-              const SizedBox(height: 32),
+              const SizedBox(height: 24),
               ListenableBuilder(
                 listenable: job,
-                builder: (context, _) => scanning
+                builder: (context, _) => job.isBusy
                     ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(job.note, style: const TextStyle(fontSize: 14)),
                         const SizedBox(height: 10),
-                        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: job.progress, minHeight: 6)),
+                        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: job.isRunning && job.total == 0 ? null : job.progress, minHeight: 6)),
                         const SizedBox(height: 8),
-                        Text('${fmt(job.done)} / ${fmt(job.total)}', style: TextStyle(color: scheme.outline, fontSize: 13)),
+                        if (job.total > 0) Text('已扫描 ${fmt(job.done)} / ${fmt(job.total)} 项', style: TextStyle(color: scheme.outline, fontSize: 13)),
                         const SizedBox(height: 10),
                         Align(
                           alignment: Alignment.centerLeft,
                           child: job.isRunning
-                              ? TextButton.icon(onPressed: () => jobs.pause(JobKind.scan), icon: const Icon(Icons.pause_rounded, size: 18), label: const Text('暂停'))
+                              ? TextButton.icon(onPressed: job.stopRequested ? null : () => jobs.pause(JobKind.scan), icon: const Icon(Icons.pause_rounded, size: 18), label: const Text('暂停'))
                               : FilledButton.icon(onPressed: () => jobs.start(JobKind.scan), icon: const Icon(Icons.play_arrow_rounded, size: 18), label: const Text('继续扫描')),
                         ),
                       ])
@@ -387,24 +518,38 @@ class _WelcomeState extends State<_Welcome> {
                         TextField(
                           controller: _controller,
                           enabled: !_checking,
+                          onSubmitted: (_) => _start(),
+                          onChanged: (_) => setState(() => _hint = ''),
                           decoration: InputDecoration(
                             labelText: '照片所在的文件夹',
+                            hintText: '选择文件夹或粘贴路径',
+                            suffixIcon: TextButton(
+                              onPressed: _checking ? null : _browse,
+                              child: const Text('浏览…'),
+                            ),
                             prefixIcon: const Icon(Icons.folder_open_rounded),
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                           ),
                         ),
-                        if (_hint.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_hint, style: TextStyle(color: scheme.error, fontSize: 13))),
+                        if (message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(message, style: TextStyle(color: scheme.error, fontSize: 13))),
                         const SizedBox(height: 16),
                         FilledButton.icon(
-                          onPressed: _checking ? null : _start,
+                          onPressed: _checking ? null : _controller.text.trim().isEmpty ? _browse : _start,
                           style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
-                          icon: const Icon(Icons.search_rounded),
-                          label: const Text('开始扫描', style: TextStyle(fontSize: 16)),
+                          icon: Icon(_controller.text.trim().isEmpty ? Icons.folder_open_rounded : Icons.search_rounded),
+                          label: Text(_controller.text.trim().isEmpty ? '选择照片文件夹' : '开始扫描', style: const TextStyle(fontSize: 16)),
                         ),
                       ]),
               ),
+              const SizedBox(height: 18),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(Icons.lock_outline_rounded, size: 15, color: scheme.outline),
+                const SizedBox(width: 6),
+                Text('仅在本机建立索引，不上传、不修改原图', style: TextStyle(color: scheme.outline, fontSize: 13)),
+              ]),
             ]),
           ),
+        ),
         ),
       ),
     );
@@ -439,10 +584,13 @@ class _Sidebar extends StatelessWidget {
           child: ListTile(
           dense: true,
           selected: selected,
-          selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.55),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          horizontalTitleGap: 10,
+          minLeadingWidth: 22,
+          selectedTileColor: scheme.primary.withValues(alpha: 0.12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
           leading: Icon(icon, size: 20, color: selected ? scheme.primary : scheme.onSurfaceVariant),
-          title: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+          title: Text(label, style: TextStyle(fontSize: 14, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
           trailing: job?.isRunning == true
               ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2))
               : job?.state == JobState.paused
@@ -462,13 +610,17 @@ class _Sidebar extends StatelessWidget {
         );
 
     return Container(
-      width: 212,
-      color: scheme.surfaceContainer,
+      width: 196,
+      decoration: BoxDecoration(color: scheme.surfaceContainerLow, border: Border(right: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)))),
       child: SafeArea(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 18, 16, 6),
-            child: Text('相册小帮手', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            padding: const EdgeInsets.fromLTRB(20, 20, 12, 20),
+            child: Row(children: [
+              const _LibraryMark(30),
+              const SizedBox(width: 10),
+              Text('相册小帮手', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            ]),
           ),
           Expanded(
             child: ListView(padding: const EdgeInsets.only(bottom: 12), children: [
@@ -478,15 +630,15 @@ class _Sidebar extends StatelessWidget {
               item(Section.people, Icons.face_rounded, '人物', null),
               item(Section.similar, Icons.photo_library_outlined, '相似', null),
               item(Section.text, Icons.text_fields_rounded, '图中文字', withText > 0 ? fmt(withText) : null),
-              header('备份与迁移'),
+              header('工具'),
               item(Section.export, Icons.cloud_upload_outlined, '导出与备份', null),
-              header('实验室'),
               item(Section.lab, Icons.science_rounded, '实况互转', null),
-              header('其他'),
+              const Divider(indent: 20, endIndent: 20, height: 24),
               item(Section.tasks, Icons.pending_actions_rounded, '任务', null),
               item(Section.settings, Icons.settings_outlined, '设置', null),
             ]),
           ),
+          const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 12, 12),
             child: Row(children: [
@@ -518,7 +670,10 @@ class _Sidebar extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('照片所在的文件夹'),
-        content: TextField(controller: controller, autofocus: true, decoration: const InputDecoration(hintText: '/Users/你/Pictures/相册')),
+        content: TextField(controller: controller, autofocus: true,
+          onSubmitted: (path) => Navigator.pop(ctx, path),
+          decoration: InputDecoration(hintText: '选择文件夹或粘贴路径',
+            suffixIcon: TextButton(onPressed: () => _chooseFolder(ctx, controller), child: const Text('浏览…')))),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
           FilledButton(onPressed: () => Navigator.pop(ctx, controller.text), child: const Text('扫描')),
@@ -526,7 +681,7 @@ class _Sidebar extends StatelessWidget {
       ),
     );
     final path = result?.trim() ?? '';
-    if (path.isEmpty) return;
+    if (path.isEmpty || !context.mounted) return;
     if (!Directory(path).existsSync()) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('找不到文件夹：$path'), behavior: SnackBarBehavior.floating));
       return;
@@ -538,31 +693,12 @@ class _Sidebar extends StatelessWidget {
 
 // ---------------------------------------------------------------- 顶栏
 
-class _Header extends StatefulWidget {
+class _Header extends StatelessWidget {
   final TextEditingController controller;
-  const _Header({required this.controller});
-
-  @override
-  State<_Header> createState() => _HeaderState();
-}
-
-class _HeaderState extends State<_Header> {
-  Timer? _debounce;
-
-  /// 每敲一个字母都立刻重算 1.8 万张照片的筛选会掉帧，连第一个字符
-  /// 都可能被吞掉（用户看到的就是“输入的第一个字不见了”）。
-  /// 这里先本地回显，停手 120ms 再真正过滤。
-  void _onQueryChanged(String v) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 120), () => appState.query = v);
-    setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    super.dispose();
-  }
+  final FocusNode focus;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+  const _Header({required this.controller, required this.focus, required this.onChanged, required this.onClear});
 
   /// 相似页的顶部计数：选了某张照片显示相似张数，否则显示重复/连拍组数。
   String _similarCountText() {
@@ -577,7 +713,6 @@ class _HeaderState extends State<_Header> {
 
   @override
   Widget build(BuildContext context) {
-    final controller = widget.controller;
     final scheme = Theme.of(context).colorScheme;
     final titles = {
       Section.photos: '照片',
@@ -593,11 +728,13 @@ class _HeaderState extends State<_Header> {
 
     Widget _ellipsis(String text, Color color, double size) => Text(text,
         style: TextStyle(color: color, fontSize: size), maxLines: 1, overflow: TextOverflow.ellipsis);
+    return LayoutBuilder(builder: (context, constraints) {
+    final compact = searchable && constraints.maxWidth < 550;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
       child: Row(children: [
         // 标题 + 计数占左边的弹性区域：窗口窄时省略，而不是把搜索框挤出去
-        Expanded(
+        if (!compact) Expanded(
           child: Row(children: [
             Text(titles[appState.section]!, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(width: 14),
@@ -606,43 +743,47 @@ class _HeaderState extends State<_Header> {
                   child: _ellipsis('${fmt(appState.clusters.length)} 位人物', scheme.outline, 13))
             else if (appState.section == Section.similar)
               Flexible(child: _ellipsis(_similarCountText(), scheme.outline, 13))
-            else if (appState.section == Section.photos) ...[
-              Text('${fmt(appState.visible.length)} 项', style: TextStyle(color: scheme.outline, fontSize: 13)),
-              const SizedBox(width: 10),
-              Flexible(child: _ellipsis('照片 ${fmt(appState.imageCount)} · 视频 ${fmt(appState.videoCount)} · 实况 ${fmt(appState.motionCount)}', scheme.outline, 13)),
-            ] else if (!const [Section.tasks, Section.settings, Section.lab].contains(appState.section))
+            else if (appState.section == Section.photos)
+              Flexible(child: _ellipsis('${fmt(appState.visible.length)} 项', scheme.outline, 13))
+            else if (!const [Section.tasks, Section.settings, Section.lab, Section.export].contains(appState.section))
               Flexible(child: _ellipsis('${fmt(appState.visible.length)} 张', scheme.outline, 13)),
           ]),
         ),
-        const SizedBox(width: 12),
-        if (searchable)
-          SizedBox(
-            width: 300,
-            child: TextField(
+        if (!compact) const SizedBox(width: 12),
+        if (searchable) SizedBox(
+            width: compact ? constraints.maxWidth - 40 : 300,
+            child: CallbackShortcuts(bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () {
+                if (controller.text.isEmpty) { focus.unfocus(); } else { onClear(); }
+              },
+            }, child: TextField(
               controller: controller,
-              onChanged: _onQueryChanged,
+              focusNode: focus,
+              onChanged: onChanged,
               decoration: InputDecoration(
                 isDense: true,
-                hintText: '搜索文件名、日期、设备…',
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                hintText: appState.section == Section.text ? '搜索图片中的文字' : '文件名、日期、设备',
+                prefixIcon: const Tooltip(message: '搜索（⌘F）· 空格分隔多个关键词', child: Icon(Icons.search_rounded, size: 20)),
                 suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-                  IconButton(
+                  if (appState.section == Section.photos) IconButton(
                     tooltip: appState.searchInImageText ? '不再搜索图中文字' : '同时搜索图片里的文字',
                     isSelected: appState.searchInImageText,
                     onPressed: () => appState.searchInImageText = !appState.searchInImageText,
                     icon: const Icon(Icons.text_fields_rounded, size: 18),
                   ),
-                  if (controller.text.isNotEmpty)
-                    IconButton(tooltip: '清除', onPressed: () { controller.clear(); appState.query = ''; }, icon: const Icon(Icons.close_rounded, size: 18)),
+                  ValueListenableBuilder<TextEditingValue>(valueListenable: controller, builder: (_, value, _) => value.text.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(tooltip: '清除搜索', onPressed: onClear, icon: const Icon(Icons.close_rounded, size: 18))),
                 ]),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                 filled: true,
                 fillColor: scheme.surfaceContainerHigh,
               ),
-            ),
+            )),
           ),
       ]),
     );
+    });
   }
 }
 
@@ -986,7 +1127,7 @@ class _Inspector extends StatelessWidget {
         padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Text('照片信息', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            Text(item.isVideo ? '视频信息' : '照片信息', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             const Spacer(),
             IconButton(tooltip: '关闭', visualDensity: VisualDensity.compact, onPressed: () => appState.select(null), icon: const Icon(Icons.close_rounded, size: 18)),
           ]),
@@ -996,16 +1137,26 @@ class _Inspector extends StatelessWidget {
             child: GestureDetector(
               onTap: () => onOpen(item),
               child: AspectRatio(
-                aspectRatio: 1,
+                aspectRatio: 4 / 3,
                 child: item.isVideo
                     ? const ColoredBox(color: Colors.black26, child: Icon(Icons.play_arrow_rounded, size: 48))
-                    : Image.file(File(item.fullPath), fit: BoxFit.cover, cacheWidth: 600,
+                    : Image.file(File(item.fullPath), fit: BoxFit.contain, cacheWidth: 600,
                         errorBuilder: (_, _, _) => const ColoredBox(color: Colors.black12, child: Icon(Icons.broken_image_outlined, size: 48))),
               ),
             ),
           ),
           const SizedBox(height: 16),
-          row('文件名', item.name),
+          SelectableText(item.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(onPressed: () => onOpen(item), icon: const Icon(Icons.fullscreen_rounded, size: 18), label: const Text('预览')),
+            OutlinedButton.icon(
+              onPressed: () => Process.run('open', ['-R', item.fullPath]),
+              icon: const Icon(Icons.folder_open_rounded, size: 18),
+              label: const Text('访达中显示'),
+            ),
+          ]),
+          const Divider(height: 28),
           row('时间', dayTitle(item.effectiveDate)),
           row('时间来源', sourceName),
           if (item.make != null || item.model != null)
@@ -1064,7 +1215,13 @@ class _Inspector extends StatelessWidget {
           const SizedBox(height: 12),
           if (text.isNotEmpty) ...[
             const Divider(),
-            Text('图中的文字', style: TextStyle(color: scheme.outline, fontSize: 12)),
+            Row(children: [
+              Expanded(child: Text('图中的文字', style: TextStyle(color: scheme.outline, fontSize: 12))),
+              IconButton(tooltip: '复制图中文字', icon: const Icon(Icons.copy_rounded, size: 16), onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (context.mounted) onToast('已复制图中文字');
+              }),
+            ]),
             const SizedBox(height: 4),
             SelectableText(text, style: const TextStyle(fontSize: 13), maxLines: 12),
           ],
@@ -1078,12 +1235,7 @@ class _Inspector extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: () => Process.run('open', [item.fullPath]),
               icon: const Icon(Icons.open_in_new_rounded, size: 18),
-              label: const Text('打开'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => Process.run('open', ['-R', item.fullPath]),
-              icon: const Icon(Icons.folder_open_rounded, size: 18),
-              label: const Text('访达中显示'),
+              label: const Text('用系统应用打开'),
             ),
           ]),
           const SizedBox(height: 12),

@@ -10,6 +10,22 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    let folders = FlutterMethodChannel(name: "photo_index/folders", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    folders.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "choose", let window = self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.allowsMultipleSelection = false
+      panel.prompt = "选择文件夹"
+      panel.beginSheetModal(for: window) { response in
+        result(response == .OK ? panel.url?.path : nil)
+      }
+    }
+
     super.awakeFromNib()
 
     // 默认窗口给大一点：左侧栏 + 工具条 + 时间轴 + 信息面板，800×632 会让

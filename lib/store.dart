@@ -32,8 +32,16 @@ class EnginePaths {
   }
 
   /// 开发机上的构建产物（只在 Debug 构建里兜底；发布版不带任何开发机路径）
-  static String get _devCore =>
-      kDebugMode ? '$home/Projects/PhotoCore/build/photocore' : '';
+  static String get _devCore {
+    if (!kDebugMode) return '';
+    final executable = Platform.resolvedExecutable;
+    final build = executable.lastIndexOf('/build/macos/Build/Products/');
+    if (build >= 0) {
+      final local = '${executable.substring(0, build)}/engine/build/photocore';
+      if (File(local).existsSync()) return local;
+    }
+    return '$home/Projects/PhotoCore/build/photocore';
+  }
 
   static String get core {
     final b = _bundledCore;
@@ -292,6 +300,8 @@ class AppState extends ChangeNotifier {
         themeMode = j['themeMode'] as String? ?? 'system';
         photoKind = j['photoKind'] as String? ?? 'all';
         byDay = j['byDay'] as bool? ?? true;
+        final extent = j['thumbnailExtent'];
+        if (extent is num && const [120, 180, 260].contains(extent)) thumbnailExtent = extent.toDouble();
         autoThumbs = j['autoThumbs'] as bool? ?? false;
         setupPrompt = j['setupPrompt'] as bool? ?? true;
         parallelism = j['parallelism'] as int? ?? 0;
@@ -352,6 +362,12 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setRoot(String path) async {
+    if (root != path) {
+      section = Section.photos;
+      photoKind = 'all';
+      selectedPath = null;
+      _query = '';
+    }
     root = path;
     files = [];
     _cache.clear();
@@ -402,6 +418,14 @@ class AppState extends ChangeNotifier {
 
   /// 照片页是否按天分组（false = 平铺）。默认按天，日期一眼能看到。
   bool byDay = true;
+  double thumbnailExtent = 180;
+
+  void setThumbnailExtent(double extent) {
+    if (thumbnailExtent == extent) return;
+    thumbnailExtent = extent;
+    _saveSettings();
+    notifyListeners();
+  }
 
   void setPhotoKind(String v) {
     if (photoKind == v) return;
@@ -523,6 +547,7 @@ class AppState extends ChangeNotifier {
         'themeMode': themeMode,
         'photoKind': photoKind,
         'byDay': byDay,
+        'thumbnailExtent': thumbnailExtent,
         'autoThumbs': autoThumbs,
         'setupPrompt': setupPrompt,
         'parallelism': parallelism,
@@ -566,7 +591,7 @@ class AppState extends ChangeNotifier {
     final key = '$query|${section.name}|$photoKind|$searchInImageText|${files.length}|$_dataVersion';
     final cached = _visCache;
     if (cached != null && _visKey == key) return cached;
-    final q = query.trim().toLowerCase();
+    final terms = query.trim().toLowerCase().split(RegExp(r'\s+')).toSet();
     Iterable<MediaFile> base = switch (section) {
       Section.people => const [],
       Section.similar => const [],
@@ -579,15 +604,17 @@ class AppState extends ChangeNotifier {
         },
       _ => files,
     };
-    final result = q.isEmpty
+    final result = query.trim().isEmpty
         ? base.toList()
         : base.where((f) {
-            if (f.searchBlob.contains(q)) return true;
-            final inText = (ocr[f.fullPath] ?? '').toLowerCase().contains(q);
-            // 文字分区就是在搜「图里的字」，这里不能受顶部那个小开关影响，
-            // 否则默认关着的时候，搜中文永远只剩文件名恰好命中的几张。
-            if (section == Section.text) return inText;
-            return searchInImageText && inText;
+            String? recognized;
+            for (final term in terms) {
+              if (section != Section.text && f.searchBlob.contains(term)) continue;
+              if (section != Section.text && !searchInImageText) return false;
+              recognized ??= (ocr[f.fullPath] ?? '').toLowerCase();
+              if (!recognized.contains(term)) return false;
+            }
+            return true;
           }).toList();
     _visKey = key;
     _visCache = result;
@@ -616,6 +643,7 @@ class AppState extends ChangeNotifier {
       shouldStop: () => job.shouldStop,
     );
     files = result.files;
+    _bumpData();
     job.setCurrent(null);
     scanErrors = result.errors;
     _sortFiles();
@@ -1966,6 +1994,7 @@ class AppState extends ChangeNotifier {
     themeMode = 'system';
     photoKind = 'all';
     byDay = true;
+    thumbnailExtent = 180;
     parallelism = 0;
     exportScope = 'all';
     exportYear = null;

@@ -173,21 +173,22 @@ class Thumb extends StatelessWidget {
 // ---------------------------------------------------------------- 照片网格
 
 class PhotoGrid extends StatelessWidget {
+  final double thumbnailExtent;
   final List<MediaFile> files;
   final String? selectedPath;
   final void Function(MediaFile) onSelect;
   final void Function(MediaFile) onOpen;
   final bool showDate;
 
-  const PhotoGrid({super.key, required this.files, this.selectedPath, required this.onSelect, required this.onOpen, this.showDate = false});
+  const PhotoGrid({super.key, required this.files, this.selectedPath, required this.onSelect, required this.onOpen, this.showDate = false, this.thumbnailExtent = 180});
 
   @override
   Widget build(BuildContext context) {
     if (files.isEmpty) return const _EmptyHint(text: '没有符合条件的照片');
     return GridView.builder(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 180, mainAxisSpacing: 6, crossAxisSpacing: 6),
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: thumbnailExtent, mainAxisSpacing: 6, crossAxisSpacing: 6),
       itemCount: files.length,
       itemBuilder: (context, i) {
         final f = files[i];
@@ -227,7 +228,7 @@ class InfoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Center(
-      child: ConstrainedBox(
+      child: SingleChildScrollView(child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -244,11 +245,11 @@ class InfoCard extends StatelessWidget {
             Text(body, textAlign: TextAlign.center, style: TextStyle(color: scheme.outline, fontSize: 14, height: 1.5)),
             if (actionLabel != null) ...[
               const SizedBox(height: 24),
-              FilledButton.icon(onPressed: onAction, icon: const Icon(Icons.play_arrow_rounded), label: Text(actionLabel!)),
+              FilledButton(onPressed: onAction, child: Text(actionLabel!)),
             ],
           ]),
         ),
-      ),
+      )),
     );
   }
 }
@@ -351,6 +352,7 @@ class _RetryImageState extends State<_RetryImage> {
 }
 
 class DaysView extends StatefulWidget {
+  final double thumbnailExtent;
   final List<MediaFile> files;
   final String? selectedPath;
   final void Function(MediaFile) onSelect;
@@ -359,7 +361,7 @@ class DaysView extends StatefulWidget {
   /// 当前滚到哪一天，交给上层显示在「日期胶囊」上。
   final ValueNotifier<DateTime?>? currentDay;
 
-  const DaysView({super.key, required this.files, this.selectedPath, required this.onSelect, required this.onOpen, this.currentDay});
+  const DaysView({super.key, required this.files, this.selectedPath, required this.onSelect, required this.onOpen, this.currentDay, this.thumbnailExtent = 180});
 
   @override
   State<DaysView> createState() => DaysViewState();
@@ -375,6 +377,9 @@ class DaysViewState extends State<DaysView> {
   final Set<String> expanded = {};
   final ScrollController _scroll = ScrollController();
   final Map<int, GlobalKey> _dayKeys = {};
+  final Map<String, List<MediaFile>> _groups = {};
+  List<MediaFile>? _groupedFiles;
+  double _extent = 0;
 
   List<String> _keys = [];
   List<DateTime> _days = [];
@@ -435,12 +440,13 @@ class DaysViewState extends State<DaysView> {
   /// 估算每一天的高度（标题 + 网格行 + 「显示全部」按钮），拼成前缀和。
   /// 网格是固定宽度的方格，所以能算得比较准，跳转误差靠 ensureVisible 收尾。
   void _layout(double width) {
-    if ((width - _width).abs() < 0.5 && _offsets.length == _keys.length) return;
+    if ((width - _width).abs() < 0.5 && _extent == widget.thumbnailExtent && _offsets.length == _keys.length) return;
+    _extent = widget.thumbnailExtent;
     _width = width;
     const gap = 6.0;
     final inner = (width - (_listPadL + _listPadR)).clamp(120.0, 100000.0);
     // 跟 GridView 自己算列数的口径保持一致，否则估算会一路漂
-    final cols = (inner / (180 + gap)).ceil().clamp(1, 20);
+    final cols = (inner / (_extent + gap)).ceil().clamp(1, 1000);
     final cell = (inner - gap * (cols - 1)) / cols;
     var y = 8.0; // ListView 顶部内边距
     _offsets = List<double>.filled(_keys.length, 0);
@@ -547,19 +553,18 @@ class DaysViewState extends State<DaysView> {
   @override
   Widget build(BuildContext context) {
     if (widget.files.isEmpty) return const _EmptyHint(text: '没有符合条件的照片');
-    final groups = <String, List<MediaFile>>{};
-    for (final f in widget.files) {
-      groups.putIfAbsent(f.dayKey, () => []).add(f);
-    }
-    final keys = groups.keys.toList();
-    // 数据变了（筛选/搜索）就重建索引，并保证当前天还在范围内
-    if (!_sameKeys(keys)) {
-      _keys = keys;
-      _days = [for (final k in keys) groups[k]!.first.effectiveDate];
-      _counts = [for (final k in keys) groups[k]!.length];
-      _allVideo = [for (final k in keys) groups[k]!.every((f) => f.isVideo)];
+    if (!identical(_groupedFiles, widget.files)) {
+      _groupedFiles = widget.files;
+      _groups.clear();
+      for (final file in widget.files) {
+        _groups.putIfAbsent(file.dayKey, () => []).add(file);
+      }
+      _keys = _groups.keys.toList();
+      _days = [for (final group in _groups.values) group.first.effectiveDate];
+      _counts = [for (final group in _groups.values) group.length];
+      _allVideo = [for (final group in _groups.values) group.every((file) => file.isVideo)];
       _offsets = [];
-      _current = _current.clamp(0, keys.isEmpty ? 0 : keys.length - 1);
+      _current = _current.clamp(0, _keys.length - 1);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) widget.currentDay?.value = _days.isEmpty ? null : _days[_current];
       });
@@ -574,7 +579,7 @@ class DaysViewState extends State<DaysView> {
           padding: const EdgeInsets.fromLTRB(_listPadL, 8, _listPadR, 32),
           itemCount: _keys.length,
           itemBuilder: (context, i) {
-            final list = groups[_keys[i]]!;
+            final list = _groups[_keys[i]]!;
             final showAll = expanded.contains(_keys[i]);
             final shown = showAll ? list : list.take(60).toList();
             _dayKeys.putIfAbsent(i, () => GlobalKey());
@@ -585,7 +590,7 @@ class DaysViewState extends State<DaysView> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
                   child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-                    Text(dayTitle(list.first.effectiveDate), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+                    Flexible(child: Text(dayTitle(list.first.effectiveDate), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600))),
                     const SizedBox(width: 10),
                     Text(_countText(list.length, list), style: TextStyle(color: scheme.outline, fontSize: 13)),
                   ]),
@@ -594,8 +599,8 @@ class DaysViewState extends State<DaysView> {
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   padding: EdgeInsets.zero,
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 180, mainAxisSpacing: 6, crossAxisSpacing: 6),
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: widget.thumbnailExtent, mainAxisSpacing: 6, crossAxisSpacing: 6),
                   itemCount: shown.length,
                   itemBuilder: (context, j) {
                     final f = shown[j];
@@ -622,14 +627,6 @@ class DaysViewState extends State<DaysView> {
         if (_dragging) _dragBubble(context),
       ]);
     });
-  }
-
-  bool _sameKeys(List<String> keys) {
-    if (keys.length != _keys.length) return false;
-    for (var i = 0; i < keys.length; i++) {
-      if (keys[i] != _keys[i]) return false;
-    }
-    return true;
   }
 
   /// 右侧时间轴：一条竖向轨道 + 年份刻度 + 圆点手柄。
@@ -1367,18 +1364,29 @@ class _SimilarViewState extends State<SimilarView> {
 class TextView extends StatelessWidget {
   final AppState state;
   final void Function(MediaFile) onOpen;
-  const TextView({super.key, required this.state, required this.onOpen});
+  final VoidCallback onClear;
+  const TextView({super.key, required this.state, required this.onOpen, required this.onClear});
 
   @override
   Widget build(BuildContext context) {
     final job = state.jobs[JobKind.ocr];
     final scheme = Theme.of(context).colorScheme;
-    if (job.state == JobState.idle && state.ocr.isEmpty) {
+    if (job.state == JobState.unavailable && state.ocr.isEmpty && state.ocrLoaded) {
+      return InfoCard(icon: Icons.text_fields_rounded, title: '文字识别暂不可用', body: job.note);
+    }
+    if (!state.ocrLoaded && state.ocr.isEmpty && !job.isBusy) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (!job.isBusy && state.ocr.isEmpty) {
       return InfoCard(
         icon: Icons.text_fields_rounded,
-        title: '读出图片里的文字',
+        title: switch (job.state) {
+          JobState.error => '文字识别失败',
+          JobState.done => '暂未识别到文字',
+          _ => '读出图片里的文字',
+        },
         body: '识别截图和照片中的中英文，之后可以直接搜索文字找到图片。会先识别截图，全程可以暂停。',
-        actionLabel: '开始识别',
+        actionLabel: job.state == JobState.idle ? '开始识别' : '重新识别',
         onAction: () => state.jobs.start(JobKind.ocr),
       );
     }
@@ -1389,18 +1397,27 @@ class TextView extends StatelessWidget {
     // 会出现「顶栏说命中 629 张、下面却把 13,182 张全列出来」的错位。
     final files = state.visible;
     final q = state.query.trim().toLowerCase();
+    if (files.isEmpty && q.isNotEmpty && !job.isBusy) {
+      return InfoCard(
+        icon: Icons.search_off_rounded,
+        title: '没有找到匹配的文字',
+        body: '试试更短的词，或用空格分隔多个关键词。',
+        actionLabel: '清除搜索',
+        onAction: onClear,
+      );
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
         child: Row(children: [
-          Text(q.isEmpty ? '含文字的图片' : '搜「${state.query.trim()}」', style: Theme.of(context).textTheme.headlineSmall),
+          Expanded(child: Text(q.isEmpty ? '含文字的图片' : '搜「${state.query.trim()}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.headlineSmall)),
           const SizedBox(width: 10),
           Text(state.ocr.isEmpty ? '还在识别…' : '${fmt(files.length)} 张', style: TextStyle(color: scheme.outline)),
-          const Spacer(),
+          const SizedBox(width: 12),
           if (job.isBusy)
             TextButton(onPressed: job.isRunning ? () => state.jobs.pause(JobKind.ocr) : () => state.jobs.start(JobKind.ocr), child: Text(job.isRunning ? '暂停识别' : '继续识别'))
-          else
-            Text(q.isEmpty ? '在上方搜索框输入文字即可查找' : '结果按命中位置的原文显示', style: TextStyle(color: scheme.outline, fontSize: 13)),
+          else if (q.isEmpty)
+            Flexible(child: Text('用空格分隔多个关键词', style: TextStyle(color: scheme.outline, fontSize: 13))),
         ]),
       ),
       // 有搜索词时改成「缩略图 + 命中片段」的列表：网格只能看到图，
@@ -1451,12 +1468,13 @@ class OcrSnippet extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final plain = TextStyle(color: scheme.onSurface, fontSize: 13, height: 1.45);
     final hit = TextStyle(color: scheme.primary, fontSize: 13, height: 1.45, fontWeight: FontWeight.w600);
-    final low = text.toLowerCase();
-    var p = q.isEmpty ? -1 : low.indexOf(q);
-    if (p < 0) {
+    final terms = q.trim().split(RegExp(r'\s+')).where((term) => term.isNotEmpty);
+    final pattern = RegExp(terms.map(RegExp.escape).join('|'), caseSensitive: false);
+    final first = pattern.firstMatch(text);
+    if (terms.isEmpty || first == null) {
       return Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: plain);
     }
-    final start = p > 16 ? p - 16 : 0;
+    final start = math.max(0, first.start - 16);
     var end = start + 60;
     if (end > text.length) end = text.length;
     final body = text.substring(start, end).replaceAll(RegExp(r'\s+'), ' ');
@@ -1464,16 +1482,13 @@ class OcrSnippet extends StatelessWidget {
     final tail = end < text.length ? '…' : '';
     final spans = <TextSpan>[];
     if (head.isNotEmpty) spans.add(TextSpan(text: head, style: plain));
-    final blo = body.toLowerCase();
-    var i = 0;
-    while (true) {
-      final at = blo.indexOf(q, i);
-      if (at < 0) break;
-      if (at > i) spans.add(TextSpan(text: body.substring(i, at), style: plain));
-      spans.add(TextSpan(text: body.substring(at, at + q.length), style: hit));
-      i = at + q.length;
+    var cursor = 0;
+    for (final match in pattern.allMatches(body)) {
+      if (match.start > cursor) spans.add(TextSpan(text: body.substring(cursor, match.start), style: plain));
+      spans.add(TextSpan(text: match.group(0), style: hit));
+      cursor = match.end;
     }
-    if (i < body.length) spans.add(TextSpan(text: body.substring(i), style: plain));
+    if (cursor < body.length) spans.add(TextSpan(text: body.substring(cursor), style: plain));
     if (tail.isNotEmpty) spans.add(TextSpan(text: tail, style: plain));
     return Text.rich(TextSpan(children: spans), maxLines: 2, overflow: TextOverflow.ellipsis);
   }
@@ -1483,7 +1498,8 @@ class OcrSnippet extends StatelessWidget {
 
 class BigPicture extends StatefulWidget {
   final MediaFile item;
-  const BigPicture({super.key, required this.item});
+  final List<MediaFile> files;
+  const BigPicture({super.key, required this.item, this.files = const []});
 
   @override
   State<BigPicture> createState() => _BigPictureState();
@@ -1491,22 +1507,70 @@ class BigPicture extends StatefulWidget {
 
 class _BigPictureState extends State<BigPicture> {
   bool showCaption = true;
+  late final List<MediaFile> _files;
+  late int _index;
+
+  @override
+  void initState() {
+    super.initState();
+    final position = widget.files.indexWhere((file) => file.fullPath == widget.item.fullPath);
+    _files = position < 0 ? [widget.item] : widget.files;
+    _index = position < 0 ? 0 : position;
+  }
+
+  void _move(int offset) {
+    final next = _index + offset;
+    if (next < 0 || next >= _files.length) return;
+    setState(() {
+      _index = next;
+      showCaption = true;
+    });
+  }
+
+  Future<void> _openOriginal(MediaFile item) async {
+    try {
+      final result = await Process.run('open', [item.fullPath]);
+      if (result.exitCode == 0) return;
+    } on ProcessException {
+      if (!mounted) return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('无法打开原文件，请检查文件是否已移动或磁盘是否已连接')));
+    }
+  }
+
+  Widget _fallback(MediaFile item) => Center(
+    child: FilledButton.icon(
+      onPressed: () => _openOriginal(item),
+      icon: Icon(item.isVideo ? Icons.play_arrow_rounded : Icons.open_in_new_rounded),
+      label: Text(item.isVideo ? '用系统播放器播放' : '无法预览，用系统应用打开'),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
-    final item = widget.item;
-    return GestureDetector(
+    final item = _files[_index];
+    return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _move(-1),
+      const SingleActivator(LogicalKeyboardKey.arrowRight): () => _move(1),
+      const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+    }, child: Focus(autofocus: true, child: GestureDetector(
       onTap: () => setState(() => showCaption = !showCaption),
       child: Scaffold(
         backgroundColor: Colors.black,
         body: Stack(fit: StackFit.expand, children: [
-          InteractiveViewer(
+          if (item.isVideo) _fallback(item) else InteractiveViewer(
+            key: ValueKey(item.fullPath),
             maxScale: 6,
-            child: item.isVideo || item.suffix == '.heic'
-                ? const Center(child: Icon(Icons.play_arrow_rounded, size: 96, color: Colors.white54))
-                : Image.file(File(item.fullPath), fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined, size: 96, color: Colors.white54))),
+            child: Image.file(File(item.fullPath), fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => _fallback(item)),
           ),
+          if (showCaption && _index > 0)
+            Align(alignment: Alignment.centerLeft, child: IconButton.filledTonal(
+              tooltip: '上一张（←）', onPressed: () => _move(-1), icon: const Icon(Icons.chevron_left_rounded))),
+          if (showCaption && _index + 1 < _files.length)
+            Align(alignment: Alignment.centerRight, child: IconButton.filledTonal(
+              tooltip: '下一张（→）', onPressed: () => _move(1), icon: const Icon(Icons.chevron_right_rounded))),
           if (showCaption)
             Positioned(
               left: 0,
@@ -1516,6 +1580,7 @@ class _BigPictureState extends State<BigPicture> {
                 padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
                 color: Colors.black.withValues(alpha: 0.55),
                 child: Row(children: [
+                  if (_files.length > 1) Text('${_index + 1} / ${_files.length}    ', style: const TextStyle(color: Colors.white70)),
                   Expanded(child: Text(item.name, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis)),
                   Text('${dayTitle(item.effectiveDate)}   ${item.sizeText}', style: const TextStyle(color: Colors.white70, fontSize: 13)),
                 ]),
@@ -1533,7 +1598,7 @@ class _BigPictureState extends State<BigPicture> {
           ),
         ]),
       ),
-    );
+    )));
   }
 }
 

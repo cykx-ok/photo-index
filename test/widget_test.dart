@@ -1,8 +1,111 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photo_index_app/jobs.dart';
 import 'package:photo_index_app/main.dart';
+import 'package:photo_index_app/scanner.dart';
+import 'package:photo_index_app/store.dart';
+import 'package:photo_index_app/views.dart';
+
+MediaFile video(String name) => MediaFile(
+  name: name,
+  fullPath: '/demo/$name',
+  relPath: name,
+  size: 1024,
+  suffix: '.mov',
+  modified: DateTime(2025, 6, 1),
+);
+
 void main() {
-  testWidgets('renders', (t) async {
-    await t.pumpWidget(const PhotoIndexApp());
-    expect(find.text('开始盘点'), findsOneWidget);
+  final files = [video('Summer.mov'), video('Winter.mov')];
+
+  test('关键词跨字段匹配，文字页不误匹配文件名', () {
+    final state = AppState(JobManager(File('/demo/jobs.json')))
+      ..files = files
+      ..ocr = {'/demo/Summer.mov': '北京 火车票', '/demo/Winter.mov': '北京'}
+      ..query = '  SUMMER   2025 ';
+    expect(state.visible, [files.first]);
+    state.section = Section.text;
+    state.query = 'summer';
+    expect(state.visible, isEmpty);
+    state.query = '车票 北京';
+    expect(state.visible, [files.first]);
+  });
+
+  testWidgets('首次使用：取消选择保留路径，选好后可以扫描', (tester) async {
+    appState.loaded = true;
+    const channel = MethodChannel('photo_index/folders');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? chosen;
+    messenger.setMockMethodCallHandler(channel, (call) async => chosen);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const PhotoIndexApp());
+    await tester.tap(find.text('选择照片文件夹'));
+    await tester.pumpAndSettle();
+    expect(find.text('开始扫描'), findsNothing);
+    chosen = '/demo';
+    await tester.tap(find.text('浏览…'));
+    await tester.pumpAndSettle();
+    expect(find.text('/demo'), findsOneWidget);
+    expect(find.text('开始扫描'), findsOneWidget);
+  });
+
+  testWidgets('清除取消待执行的搜索，零结果可恢复', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    appState
+      ..loaded = true
+      ..root = '/demo'
+      ..files = files
+      ..byDay = false
+      ..setupPrompt = false;
+    await tester.pumpWidget(const PhotoIndexApp());
+    await tester.enterText(find.byType(TextField), 'missing');
+    await tester.pump();
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(appState.query, isEmpty);
+    await tester.enterText(find.byType(TextField), 'missing');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('没有找到匹配的项目'), findsOneWidget);
+    await tester.tap(find.text('显示全部'));
+    await tester.pumpAndSettle();
+    expect(appState.visible, files);
+    expect(find.text('missing'), findsNothing);
+    await tester.tap(find.byTooltip('缩略图大小'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckedPopupMenuItem<double>, '紧凑'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<PhotoGrid>(find.byType(PhotoGrid)).thumbnailExtent, 120);
+    appState.select(files.first.fullPath);
+    await tester.pumpAndSettle();
+    expect(find.text('视频信息'), findsOneWidget);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(find.byType(PhotoGrid))).brightness, Brightness.dark);
+    await tester.enterText(find.byType(TextField), 'Summer');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(appState.visible, [files.first]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(appState.query, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('大图在当前结果内翻页，不越界', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: BigPicture(item: files.first, files: files)));
+    await tester.pumpAndSettle();
+    expect(find.text('Summer.mov'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(find.text('Winter.mov'), findsOneWidget);
+    expect(find.byTooltip('下一张（→）'), findsNothing);
+    await tester.tap(find.byTooltip('上一张（←）'));
+    await tester.pump();
+    expect(find.text('Summer.mov'), findsOneWidget);
   });
 }
