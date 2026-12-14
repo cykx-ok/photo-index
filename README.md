@@ -1,8 +1,13 @@
 # 🐟 菜鱼照片小助手 · Photo Index
 
-**只记得票根上的几个字，也能找回那趟旅行。**
+**手机空间不够了，照片又舍不得删？把照片和视频搬到电脑，实况还能动，找人、搜字也一样方便。**
 
-在 Mac 上选择照片文件夹，或在手机上授权访问相册。按日期浏览、按人物找照片，或用图里的文字搜索。识别在本机完成，无需账号或自建服务器。
+- **安卓原样备份**：一键把照片和视频打包成 ZIP。把备份转到电脑或移动硬盘，解压确认文件完整后，再清理手机，腾出空间。
+- **实况照片不用手动配对**：自动识别安卓动态照片和苹果 Live Photo，支持播放和格式互转，换手机也能留住按下快门前后的那几秒。
+- **人脸聚类**：自动把同一个人的照片归到一起。想看孩子从小到大的照片，点开头像就能按时间翻。
+- **文字识别（OCR）**：票根、菜单、聊天截图里的字都能搜。只记得一个店名，也能找回那张照片。
+
+人脸和文字识别都在本机完成，不用注册账号，也不用把相册上传到云端。
 
 [![版本](https://img.shields.io/github/v/release/cykx-ok/photo-index?label=release&color=168078)](https://github.com/cykx-ok/photo-index/releases)
 [![平台](https://img.shields.io/badge/macOS%20%C2%B7%20Android%20%C2%B7%20iOS-10334c)](#下载)
@@ -57,7 +62,7 @@
 
 ## English
 
-Photo Index is a local-first photo library for macOS, Android and iOS. Browse by date, find people, search text inside images, compare similar shots and export Live Photos. Recognition runs on your device, with no account or server required.
+Running out of phone storage? Back up original photos and videos to a ZIP on Android, transfer it to your computer and verify the files before freeing up space. Photo Index recognizes and converts Android Motion Photos and Apple Live Photos. On-device face clustering and OCR let you find people and search text in photos without a cloud account.
 
 The Deep Sea and Daylight themes shown here are available in [source builds](BUILD.md). The [v0.6.5 downloads](https://github.com/cykx-ok/photo-index/releases/tag/v0.6.5) still use the previous name and interface.
 
