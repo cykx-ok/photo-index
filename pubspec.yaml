@@ -1,7 +1,7 @@
 name: photo_index_app
 description: "PhotoIndex — 本地相册查看器"
 publish_to: 'none'
-version: 0.6.6+12
+version: 0.6.6+13
 
 environment:
   sdk: ^3.14.2

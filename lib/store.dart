@@ -1586,10 +1586,34 @@ class AppState extends ChangeNotifier {
   // ---------- 实验室：实况互转 ----------
 
   bool motionRunning = false;
+  bool motionPaused = false;
+  bool _motionStopRequested = false;
+  List<MediaFile> _motionQueue = [];
+  String? _motionOutDir;
+  int _motionOk = 0;
   int motionDone = 0;
   int motionTotal = 0;
   String motionNote = '';
   List<MotionConvertResult> motionResults = [];
+
+  /// 暂停：不用等这一批跑完，下一张之前就停。
+  void requestMotionStop() {
+    if (!motionRunning) return;
+    _motionStopRequested = true;
+    motionNote = '正在暂停…（当前这一张做完就停）';
+    notifyListeners();
+  }
+
+  /// 继续：把剩下的那几张接着拆，输出目录不变。
+  Future<void> resumeMotionSplit() async {
+    if (motionRunning || _motionQueue.isEmpty) return;
+    motionPaused = false;
+    _motionStopRequested = false;
+    motionRunning = true;
+    motionNote = '继续拆出静态图与视频…';
+    notifyListeners();
+    await _runMotionLoop();
+  }
 
   /// 每次跑都在导出目录下开一个新时间戳文件夹，不覆盖上一次的产物。
   String get defaultMotionDir {
@@ -1617,24 +1641,43 @@ class AppState extends ChangeNotifier {
     if (motionRunning) return;
     final targets = items.where((f) => f.isMotion).toList();
     final dir = outDir ?? defaultMotionDir;
+    _motionQueue = targets;
+    _motionOutDir = dir;
+    _motionOk = 0;
+    _motionStopRequested = false;
+    motionPaused = false;
     motionRunning = true;
     motionDone = 0;
     motionTotal = targets.length;
     motionResults = [];
     motionNote = '正在拆出静态图与视频…';
     notifyListeners();
-    var ok = 0;
-    for (final f in targets) {
-      if (stopped?.call() ?? false) break;
+    await _runMotionLoop(stopped: stopped);
+  }
+
+  /// 拆解主循环：每张之前看一眼暂停标记，done 同时是「已处理到第几张」。
+  Future<void> _runMotionLoop({bool Function()? stopped}) async {
+    final dir = _motionOutDir ?? defaultMotionDir;
+    while (motionDone < _motionQueue.length) {
+      if (_motionStopRequested || (stopped?.call() ?? false)) {
+        motionRunning = false;
+        motionPaused = true;
+        motionNote = '已暂停：拆了 $motionDone / $motionTotal，剩下 ${motionTotal - motionDone} 张，点「继续」接着拆';
+        _saveMotionLab();
+        notifyListeners();
+        return;
+      }
+      final f = _motionQueue[motionDone];
       final r = await MotionLab.androidToApple(f.fullPath, dir);
-      if (r.ok) ok++;
+      if (r.ok) _motionOk++;
       motionResults.insert(0, r);
       if (motionResults.length > 80) motionResults.removeLast();
       motionDone++;
-      if (motionDone % 5 == 0) notifyListeners();
+      notifyListeners();
     }
     motionRunning = false;
-    motionNote = '完成：$ok / ${motionTotal} 张拆开 · 输出 $dir';
+    motionPaused = false;
+    motionNote = '完成：$_motionOk / $motionTotal 张拆开 · 输出 $dir';
     _saveMotionLab();
     notifyListeners();
   }
@@ -1643,6 +1686,8 @@ class AppState extends ChangeNotifier {
   /// 找不到配对的会明确列出来，不静默跳过。
   Future<void> runMotionRebuild({String? dir, String? outName}) async {
     if (motionRunning) return;
+    _motionStopRequested = false;
+    motionPaused = false;
     final src = Directory(dir ?? defaultMotionDir);
     final out = '${src.path}/安卓动态照片';
     motionRunning = true;
@@ -1666,6 +1711,13 @@ class AppState extends ChangeNotifier {
     motionTotal = jpgs.length;
     var ok = 0;
     for (final jpg in jpgs) {
+      if (_motionStopRequested) {
+        motionRunning = false;
+        motionNote = '已停止：合成 $motionDone / $motionTotal 张';
+        _saveMotionLab();
+        notifyListeners();
+        return;
+      }
       final stem = jpg.path.split('/').last.replaceAll(RegExp(r'\.jpe?g$', caseSensitive: false), '');
       final mov = movs[stem];
       if (mov == null) {
@@ -1680,6 +1732,7 @@ class AppState extends ChangeNotifier {
       if (motionDone % 5 == 0) notifyListeners();
     }
     motionRunning = false;
+    motionPaused = false;
     motionNote = '完成：$ok / ${motionTotal} 张合成 · 输出 $out';
     _saveMotionLab();
     notifyListeners();

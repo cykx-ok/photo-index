@@ -2972,6 +2972,7 @@ class _LabViewState extends State<LabView> {
         card('实况照片：安卓 ⇄ 苹果', [
           note(Icons.info_outline_rounded,
               '安卓的「动态照片」是一张 JPEG，文件末尾追加了一段 MP4；苹果的「Live Photo」是两个文件（静态图 + MOV）用同一个标识符配对。互转就是把它们拆开或粘起来。'),
+          note(Icons.pause_circle_outline_rounded, '拆到一半可以暂停，剩下的点「继续」接着拆，输出目录不变。'),
           const SizedBox(height: 10),
           Row(children: [
             FilledButton.tonalIcon(
@@ -2985,6 +2986,19 @@ class _LabViewState extends State<LabView> {
               icon: const Icon(Icons.layers_rounded, size: 18),
               label: Text('拆开全部实况（$motions 张）'),
             ),
+            const Spacer(),
+            if (s.motionRunning)
+              TextButton.icon(
+                onPressed: s.requestMotionStop,
+                icon: const Icon(Icons.pause_rounded, size: 18),
+                label: const Text('暂停'),
+              )
+            else if (s.motionPaused)
+              FilledButton.icon(
+                onPressed: s.resumeMotionSplit,
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: Text('继续（剩 ${s.motionTotal - s.motionDone} 张）'),
+              ),
           ]),
           const SizedBox(height: 6),
           if (s.motionRunning || s.motionTotal > 0) ...[
@@ -3006,7 +3020,11 @@ class _LabViewState extends State<LabView> {
             const SizedBox(height: 8),
           ],
           if (s.motionNote.isNotEmpty)
-            Text(s.motionNote, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant, height: 1.5)),
+            Text(s.motionNote,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    color: s.motionPaused ? scheme.primary : scheme.onSurfaceVariant,
+                    height: 1.5)),
           const SizedBox(height: 10),
           Row(children: [
             Icon(Icons.folder_outlined, size: 15, color: scheme.outline),
@@ -3038,6 +3056,14 @@ class _LabViewState extends State<LabView> {
               icon: const Icon(Icons.join_full_rounded, size: 18),
               label: const Text('合成到「安卓动态照片」'),
             ),
+            if (s.motionRunning) ...[
+              const SizedBox(width: 10),
+              TextButton.icon(
+                onPressed: s.requestMotionStop,
+                icon: const Icon(Icons.stop_rounded, size: 18),
+                label: const Text('停止'),
+              ),
+            ],
             const SizedBox(width: 10),
             if (_zipping)
               const Text('正在打包…', style: TextStyle(fontSize: 12))
