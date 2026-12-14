@@ -17,7 +17,7 @@
 
 ![菜鱼桌面版：按天浏览、平铺、按文件名搜索山野、打开大图、切换白天主题](screenshots/demo.gif)
 
-> **开发版预览** · 新名称和昼夜主题已进入 `main`，尚未发布安装包。下方 v0.6.5 仍叫「相册小帮手」，使用旧界面。新版沿用原索引目录，无需手动迁移。
+> **v0.6.5 安装包已于 2026-12-14 重新打包**：下载到的就是新版「菜鱼照片小助手」，深海 / 白天双主题、新的导航与搜索。沿用原索引目录（`~/Library/Application Support/相册小帮手/`），无需手动迁移。
 
 [项目文章：用票根上的几个字，找回去年的照片](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#projects)
 
@@ -27,13 +27,13 @@
 
 | 平台 | 下载 | 大小 | 系统要求 |
 |---|---|---|---|
-| **macOS** | [photo-index-macos-v0.6.5.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [zip 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.zip) | 216 MB / 211 MB | macOS 13+，Apple Silicon（M1 及以后） |
+| **macOS** | [photo-index-macos-v0.6.5.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [zip 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.zip) | 183 MB / 178 MB | macOS 13+，Apple Silicon（M1 及以后） |
 | **Android** | [photo-index-android-arm64-v0.6.5.apk](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-android-arm64-v0.6.5.apk) | 215 MB | Android 8.0+，arm64 机型 |
 | **iOS** | [photo-index-ios-v0.6.5-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-ios-v0.6.5-unsigned.ipa) | 7.2 MB | iOS 15+，需自行签名 |
 
 安装：
 
-1. **macOS** —— 打开 dmg，把「相册小帮手」拖进「应用程序」。第一次启动被系统拦下时，在应用图标上**右键 → 打开**，之后正常双击即可。
+1. **macOS** —— 打开 dmg，把「菜鱼照片小助手」拖进「应用程序」。第一次启动被系统拦下时，在应用图标上**右键 → 打开**，之后正常双击即可。
 2. **Android** —— 打开 APK，按系统提示确认安装。
 3. **iOS** —— IPA 需自行签名，也可以按 [BUILD.md](BUILD.md) 编译。
 
@@ -117,7 +117,7 @@ macos/                   Swift：窗口与引擎加载
 | 内容 | 位置 |
 |---|---|
 | 照片源 | 默认 `~/Pictures/相册`（Mac），可在设置里改 |
-| 索引与缩略图 | `~/Library/Application Support/相册小帮手/`（`scan-cache.json`、`hashes.json`、`faces.json`、`ocr.json`、`thumbs/`、`face_covers/`） |
+| 索引与缩略图 | `~/Library/Application Support/相册小帮手/`（目录名沿用旧称，不会因为改名丢索引：`scan-cache.json`、`hashes.json`、`faces.json`、`ocr.json`、`thumbs/`、`face_covers/`） |
 | 导出副本 | `~/Pictures/相册导出/<时间>/`，备份 zip 默认落在桌面 |
 | 人脸库 | SQLite（默认 `~/Projects/face-arcface.db`） |
 | 移动端 | 应用私有目录，OCR 索引键 `ocr.index.v1` |
