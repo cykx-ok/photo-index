@@ -7,7 +7,7 @@ import 'package:photo_index_app/scanner.dart';
 import 'package:photo_index_app/store.dart';
 
 void main() {
-  test('两万项图库：人物路径查找与连续文字搜索', () {
+  test('两万项图库：人物路径查找、连续文字搜索与空间统计', () async {
     final home = Directory.systemTemp.createTempSync('library-bench-');
     addTearDown(() => home.deleteSync(recursive: true));
     final state = AppState(JobManager(File('${home.path}/jobs.json')));
@@ -49,5 +49,29 @@ void main() {
     lookup.sort();
     search.sort();
     debugPrint('中位耗时：1000 次路径查找 ${lookup[3]} µs，5 次连续搜索 ${search[3]} µs');
+    final storage = <int>[];
+    final prepare = Stopwatch()..start();
+    await state.prepareStorage();
+    debugPrint('后台准备空间统计（含传输）${prepare.elapsedMicroseconds} µs');
+    for (var round = 0; round < 7; round++) {
+      final timer = Stopwatch()..start();
+      final totals = [
+        state.totalPhotoBytes,
+        ...state.bytesByKind.values,
+        ...state.bytesByFormat.values,
+        ...state.bytesByFolder().map((entry) => entry.value),
+        ...state.bytesByYear(n: 8).map((entry) => entry.value),
+        ...state.bytesByMonth(n: 8).map((entry) => entry.bytes),
+        ...state.bytesByDevice().map((entry) => entry.value),
+        state.geoCoverage.located,
+        ...state.biggestFiles().map((file) => file.size),
+      ];
+      storage.add(timer.elapsedMicroseconds);
+      expect(totals.first, 20000 * 1024);
+      expect(totals.last, 1024);
+    }
+    debugPrint('空间统计首次 ${storage.first} µs');
+    storage.sort();
+    debugPrint('空间统计中位耗时 ${storage[3]} µs');
   });
 }

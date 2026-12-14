@@ -114,6 +114,15 @@ void main() {
     }
   });
 
+  test('空间统计递归计算副本，清理合计排除设置、人物和导出目录', () async {
+    seedAll();
+    final items = await newState().storageItems();
+    expect(items.singleWhere((item) => item.key == 'export').bytes, 64);
+    expect(items.singleWhere((item) => item.key == 'thumbs').bytes, 64);
+    expect(items.where((item) => item.clearable).map((item) => item.key),
+        ['index', 'hashes', 'ocr', 'thumbs']);
+  });
+
   test('单项删除：索引只删索引，其它都留着', () async {
     seedAll();
     final state = newState();
@@ -227,7 +236,7 @@ void main() {
     expect(s['autoAnalyze'], isFalse);
     expect(s['autoThumbs'], isFalse);
     expect(s['accuratePhotos'], isFalse);
-    expect(s['themeMode'], 'system');
+    expect(s['themeMode'], 'dark');
     expect(s['parallelism'], 0);
     expect(s['exportScope'], 'all');
     expect(s['exportYear'], isNull);

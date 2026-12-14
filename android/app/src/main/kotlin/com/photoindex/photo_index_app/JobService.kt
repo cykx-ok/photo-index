@@ -59,7 +59,7 @@ object JobNotify {
         if (text.isEmpty()) return
         ensureChannels(ctx)
         val n = builder(ctx, CH_DONE)
-            .setContentTitle(title.ifEmpty { "相册小帮手" })
+            .setContentTitle(title.ifEmpty { "菜鱼照片小助手" })
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -84,7 +84,7 @@ class JobService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val title = intent?.getStringExtra("title") ?: "相册小帮手"
+        val title = intent?.getStringExtra("title") ?: "菜鱼照片小助手"
         val text = intent?.getStringExtra("text") ?: ""
         val done = intent?.getIntExtra("done", 0) ?: 0
         val total = intent?.getIntExtra("total", 0) ?: 0

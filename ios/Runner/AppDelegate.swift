@@ -216,7 +216,7 @@ final class MediaBridge {
     case "jobNotify":
       let stop = a["stop"] as? Bool ?? false
       let finish = a["finish"] as? Bool ?? false
-      let title = a["title"] as? String ?? "相册小帮手"
+      let title = a["title"] as? String ?? "菜鱼照片小助手"
       let text = a["text"] as? String ?? ""
       let center = UNUserNotificationCenter.current()
 
@@ -227,7 +227,7 @@ final class MediaBridge {
         center.removeDeliveredNotifications(withIdentifiers: ["pi.job"])
         if !text.isEmpty {
           let c = UNMutableNotificationContent()
-          c.title = title.isEmpty ? "相册小帮手" : title
+          c.title = title.isEmpty ? "菜鱼照片小助手" : title
           c.body = text
           c.sound = .default
           if #available(iOS 15.0, *) { c.interruptionLevel = .active }
@@ -707,7 +707,7 @@ final class MediaBridge {
     df.locale = Locale(identifier: "zh_CN")
     df.dateFormat = "yyyy-MM-dd HH:mm"
     let stamp = """
-    相册小帮手 · 本地备份
+    菜鱼照片小助手 · 本地备份
     生成时间：\(df.string(from: Date()))
     文件数：\(ok)\(failed > 0 ? "（失败 \(failed) 个）" : "")
 

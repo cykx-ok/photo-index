@@ -17,14 +17,14 @@ APP=build/macos/Build/Products/Release/photo_index_app.app
 codesign --force --deep -s - "$APP" > /dev/null 2>&1 || true
 
 echo "[3/3] 安装"
-osascript -e 'tell application "相册小帮手" to quit' 2>/dev/null || true
+osascript -e 'tell application "菜鱼照片小助手" to quit' 2>/dev/null || true
 sleep 1
-rm -rf /Applications/相册小帮手.app
-ditto build/macos/Build/Products/Release/photo_index_app.app /Applications/相册小帮手.app
+rm -rf /Applications/菜鱼照片小助手.app
+ditto build/macos/Build/Products/Release/photo_index_app.app /Applications/菜鱼照片小助手.app
 
 rm -rf /tmp/dmgstage && mkdir -p /tmp/dmgstage
-cp -R /Applications/相册小帮手.app /tmp/dmgstage/
+cp -R /Applications/菜鱼照片小助手.app /tmp/dmgstage/
 ln -s /Applications /tmp/dmgstage/Applications
-hdiutil create -volname "相册小帮手" -srcfolder /tmp/dmgstage -ov -format UDZO ~/Desktop/相册小帮手.dmg > /dev/null
+hdiutil create -volname "菜鱼照片小助手" -srcfolder /tmp/dmgstage -ov -format UDZO ~/Desktop/菜鱼照片小助手.dmg > /dev/null
 rm -rf /tmp/dmgstage
 echo "完成：$(date '+%H:%M:%S')"

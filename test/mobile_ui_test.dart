@@ -34,6 +34,7 @@ List<Map<String, Object?>> _items(int n) {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   setUp(() {
@@ -63,13 +64,19 @@ void main() {
     await tester.pumpWidget(const MobileApp());
     await tester.pumpAndSettle(const Duration(seconds: 1));
 
-    expect(find.text('相册小帮手'), findsOneWidget);
+    expect(find.text('菜鱼照片小助手'), findsOneWidget);
     expect(find.text('24 项'), findsOneWidget);
+    await tester.tap(find.byTooltip('切换到白天'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(find.text('菜鱼照片小助手'))).brightness, Brightness.light);
+    await tester.tap(find.byTooltip('切换到深海'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(find.text('菜鱼照片小助手'))).brightness, Brightness.dark);
 
     final images = find.byType(Image);
     expect(images.evaluate().length, greaterThan(6));
 
-    expect(find.textContaining('0:12'), findsWidgets);
+    expect(find.textContaining('0:13'), findsWidgets);
 
     await tester.tap(images.first);
     await tester.pumpAndSettle(const Duration(seconds: 1));

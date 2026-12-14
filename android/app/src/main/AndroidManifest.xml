@@ -10,7 +10,7 @@
         android:maxSdkVersion="32" />
 
     <application
-        android:label="相册小帮手"
+        android:label="菜鱼照片小助手"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

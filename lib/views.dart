@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'brand.dart';
 import 'jobs.dart';
 import 'scanner.dart';
 import 'store.dart';
@@ -235,14 +236,13 @@ class InfoCard extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(color: scheme.primaryContainer, shape: BoxShape.circle),
-              child: Icon(icon, size: 34, color: scheme.onPrimaryContainer),
-            ),
-            const SizedBox(height: 20),
-            Text(title, style: Theme.of(context).textTheme.titleLarge),
+            const FishCurrent(),
+            const SizedBox(height: 16),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(icon, size: 20, color: scheme.primary),
+              const SizedBox(width: 8),
+              Flexible(child: Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+            ]),
             const SizedBox(height: 8),
             Text(body, textAlign: TextAlign.center, style: TextStyle(color: scheme.outline, fontSize: 14, height: 1.5)),
             if (actionLabel != null) ...[
@@ -1657,16 +1657,43 @@ class SettingsView extends StatefulWidget {
 
 class _SettingsViewState extends State<SettingsView> {
   List<StorageItem>? items;
+  late List<MediaFile> _library;
+  late bool _busy;
+  String _dimension = '类型';
+  int _request = 0;
+  bool _loading = false;
 
   @override
   void initState() {
     super.initState();
+    _library = widget.state.files;
+    _busy = widget.state.jobs.anyRunning;
     _loadSizes();
   }
 
+  @override
+  void didUpdateWidget(SettingsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final finished = _busy && !widget.state.jobs.anyRunning;
+    _busy = widget.state.jobs.anyRunning;
+    if (finished || !identical(_library, widget.state.files)) {
+      _library = widget.state.files;
+      _loadSizes();
+    }
+  }
+
   Future<void> _loadSizes() async {
-    final result = await widget.state.storageItems();
-    if (mounted) setState(() => items = result);
+    final request = ++_request;
+    setState(() => _loading = true);
+    await Future.wait([
+      widget.state.prepareStorage().then((_) {
+        if (mounted && request == _request) setState(() {});
+      }),
+      widget.state.storageItems().then((result) {
+        if (mounted && request == _request) setState(() => items = result);
+      }),
+    ]);
+    if (mounted && request == _request) setState(() => _loading = false);
   }
 
   Future<bool> _confirm(String title, String body, String action) async {
@@ -1727,9 +1754,9 @@ class _SettingsViewState extends State<SettingsView> {
     if (info == null) return;
     final ok = await _confirm(info[0], info[1], '删除');
     if (!ok) return;
-    await state.clearStorage(key);
+    final complete = await state.clearStorage(key);
     if (!mounted) return;
-    widget.onToast('已删除');
+    widget.onToast(complete ? '已删除' : '未能完成删除，请检查任务状态和文件权限');
     _loadSizes();
   }
 
@@ -1740,7 +1767,7 @@ class _SettingsViewState extends State<SettingsView> {
       widget.onToast('还有任务在运行，请先在「任务」里暂停');
       return;
     }
-    final bytes = items?.where((i) => i.isCache).fold<int>(0, (a, b) => a + b.bytes) ?? 0;
+    final bytes = items?.where((item) => item.clearable).fold<int>(0, (sum, item) => sum + item.bytes) ?? 0;
     final ok = await _confirm(
       '清空缓存？',
       '会删除照片索引、相似度特征、图中文字和缩略图缓存，共 ${fmtBytes(bytes)}。'
@@ -1748,11 +1775,15 @@ class _SettingsViewState extends State<SettingsView> {
       '清空缓存',
     );
     if (!ok) return;
+    var complete = true;
     for (final key in ['index', 'hashes', 'ocr', 'thumbs']) {
-      await state.clearStorage(key);
+      if (!await state.clearStorage(key)) {
+        complete = false;
+        break;
+      }
     }
     if (!mounted) return;
-    widget.onToast('缓存已清空');
+    widget.onToast(complete ? '缓存已清空' : '清理未完成，请检查任务状态和文件权限');
     _loadSizes();
   }
 
@@ -1824,6 +1855,83 @@ class _SettingsViewState extends State<SettingsView> {
     );
   }
 
+  Widget _metric(BuildContext context, String title, String value) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 13)),
+        const SizedBox(height: 4),
+        Text(value, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+      ]),
+    );
+  }
+
+  Widget _breakdown(BuildContext context) {
+    final state = widget.state;
+    final total = state.totalPhotoBytes;
+    final scheme = Theme.of(context).colorScheme;
+    final entries = switch (_dimension) {
+      '类型' => state.bytesByKind.entries,
+      '格式' => state.bytesByFormat.entries,
+      '文件夹' => state.bytesByFolder(),
+      '年份' => state.bytesByYear(n: 8),
+      '设备' => state.bytesByDevice(),
+      _ => const <MapEntry<String, int>>[],
+    };
+    double fraction(int bytes) => total == 0 ? 0 : bytes / total;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 8),
+      Wrap(spacing: 6, runSpacing: 4, children: [
+        for (final name in const ['类型', '格式', '文件夹', '年份', '月份', '设备', '大文件'])
+          ChoiceChip(
+            label: Text(name),
+            showCheckmark: false,
+            selected: name == _dimension,
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => setState(() => _dimension = name),
+          ),
+      ]),
+      const SizedBox(height: 8),
+      for (final entry in entries)
+        _barRow(context, _dimension == '格式' ? entry.key.replaceFirst('.', '').toUpperCase() : entry.key,
+          entry.value, fraction(entry.value), _dimension == '类型'
+              ? '${fmt(state.countsByKind[entry.key]!)} 项'
+              : '${(fraction(entry.value) * 100).toStringAsFixed(1)}%'),
+      if (_dimension == '月份')
+        for (final month in state.bytesByMonth(n: 8))
+          _barRow(context, month.month, month.bytes, fraction(month.bytes), '${fmt(month.count)} 项'),
+      if (_dimension == '设备' && entries.isEmpty) const Text('没有可统计的照片设备'),
+      if (_dimension == '大文件')
+        for (final file in state.biggestFiles())
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(file.isVideo ? Icons.videocam_outlined : Icons.image_outlined),
+            title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(file.relPath, maxLines: 1, overflow: TextOverflow.ellipsis),
+            trailing: Text(fmtBytes(file.size)),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => BigPicture(item: file, files: state.biggestFiles()),
+            )),
+          ),
+      const SizedBox(height: 6),
+      Text(switch (_dimension) {
+        '类型' => '${fmt(state.files.length)} 项 · ${fmt(state.geoCoverage.located)} 项带定位 · 约 ${state.geoCoverage.grids} 个地点片区',
+        '年份' || '月份' => '显示最近 8 个有记录的${_dimension == '年份' ? '年份' : '月份'}，占比按全部原件计算',
+        '大文件' => '按大小列出前 5 项，点击预览原件',
+        '格式' => '列出占用最大的 6 种格式，占比按全部原件计算',
+        _ => '列出占用最大的 5 项，占比按全部原件计算',
+      }, style: TextStyle(color: scheme.outline, fontSize: 12)),
+      if (state.jobs.anyRunning) ListenableBuilder(listenable: state.jobs, builder: (context, _) {
+        final usage = state.engineUsage;
+        if (usage.procs == 0) return const SizedBox.shrink();
+        return _row(context, '运行中引擎', '${usage.procs} 个进程 · CPU ${usage.cpu.toStringAsFixed(0)}% · 内存 ${fmtBytes(usage.memKb * 1024)}');
+      }),
+      const Divider(height: 20),
+    ]);
+  }
+
   /// 一行带占比条的数据：比纯文字更容易一眼看出“谁占得最多”。
   Widget _barRow(BuildContext context, String label, int bytes, double frac, String sub) {
     final scheme = Theme.of(context).colorScheme;
@@ -1831,12 +1939,12 @@ class _SettingsViewState extends State<SettingsView> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(children: [
-        SizedBox(width: 96, child: Text(label, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis)),
+        SizedBox(width: 96, child: Tooltip(message: label, child: Text(label, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis))),
         Expanded(
           child: ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: f <= 0 ? 0.001 : f,
+              value: f,
               minHeight: 8,
               backgroundColor: scheme.surfaceContainerHighest,
               valueColor: AlwaysStoppedAnimation(scheme.primary.withValues(alpha: 0.55)),
@@ -1845,7 +1953,7 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         const SizedBox(width: 10),
         SizedBox(width: 74, child: Text(fmtBytes(bytes), textAlign: TextAlign.right, style: TextStyle(color: scheme.outline, fontSize: 12))),
-        SizedBox(width: 56, child: Text(sub, textAlign: TextAlign.right, style: TextStyle(color: scheme.outline, fontSize: 12), overflow: TextOverflow.clip)),
+        SizedBox(width: 84, child: Text(sub, textAlign: TextAlign.right, style: TextStyle(color: scheme.outline, fontSize: 12), overflow: TextOverflow.ellipsis)),
       ]),
     );
   }
@@ -1857,7 +1965,7 @@ class _SettingsViewState extends State<SettingsView> {
     final state = widget.state;
     final scheme = Theme.of(context).colorScheme;
     final scan = state.jobs[JobKind.scan];
-    final cacheBytes = (items ?? []).where((i) => i.isCache).fold<int>(0, (s, i) => s + i.bytes);
+    final cacheBytes = (items ?? []).where((item) => item.clearable).fold<int>(0, (sum, item) => sum + item.bytes);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 4, 24, 28),
       children: [
@@ -1870,8 +1978,8 @@ class _SettingsViewState extends State<SettingsView> {
               SegmentedButton<String>(
                 segments: const [
                   ButtonSegment(value: 'system', icon: Icon(Icons.brightness_auto_outlined, size: 16), label: Text('跟随系统')),
-                  ButtonSegment(value: 'light', icon: Icon(Icons.light_mode_outlined, size: 16), label: Text('浅色')),
-                  ButtonSegment(value: 'dark', icon: Icon(Icons.dark_mode_outlined, size: 16), label: Text('深色')),
+                  ButtonSegment(value: 'dark', icon: Icon(Icons.dark_mode_outlined, size: 16), label: Text('深海')),
+                  ButtonSegment(value: 'light', icon: Icon(Icons.light_mode_outlined, size: 16), label: Text('白天')),
                 ],
                 selected: {state.themeMode},
                 showSelectedIcon: false,
@@ -1904,11 +2012,22 @@ class _SettingsViewState extends State<SettingsView> {
           Text('打开应用时直接使用已有索引，不用等待。随后会在后台快速检查新增或变动的照片，只处理有变化的部分。', style: TextStyle(color: scheme.outline, fontSize: 12)),
         ]),
         _section(context, '空间占用', [
+          Row(children: [
+            Expanded(child: _metric(context, '照片与视频原件', state.storageReady ? fmtBytes(state.totalPhotoBytes) : '统计中…')),
+            Expanded(child: _metric(context, '可清理缓存', items == null ? '统计中…' : fmtBytes(cacheBytes))),
+            IconButton(tooltip: '刷新空间占用', onPressed: _loading ? null : _loadSizes, icon: const Icon(Icons.refresh_rounded)),
+          ]),
+          if (_loading) const LinearProgressIndicator(minHeight: 2),
+          if (state.storageReady) _breakdown(context),
           if (items == null)
-            const Padding(padding: EdgeInsets.symmetric(vertical: 18), child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))))
+            const Padding(padding: EdgeInsets.all(12), child: Text('正在统计本机缓存和导出副本…'))
           else ...[
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('管理缓存与导出副本', style: TextStyle(fontSize: 14)),
+              children: [
             for (final item in items!)
-              if (item.bytes > 0 || !item.isCache)
+              if (item.bytes > 0)
                 _row(context, item.label, fmtBytes(item.bytes), trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (item.hint.isNotEmpty)
                     ConstrainedBox(
@@ -1927,17 +2046,13 @@ class _SettingsViewState extends State<SettingsView> {
                       child: const Text('删除', style: TextStyle(fontSize: 12)),
                     ),
                 ])),
-            const Divider(height: 1),
-            _row(context, '可清理的缓存合计', fmtBytes(cacheBytes), trailing: TextButton.icon(
-              onPressed: state.canClearCache ? _clearCache : null,
+              ],
+            ),
+            _row(context, '缓存清理', '保留原件、人脸分析和导出副本', trailing: TextButton.icon(
+              onPressed: state.canClearCache && !_loading && cacheBytes > 0 ? _clearCache : null,
               icon: const Icon(Icons.delete_sweep_outlined, size: 18),
               label: const Text('清空缓存'),
             )),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text('「清空缓存」不含人脸分析结果，也不会上上下下跳页面；要连人脸一起清，用下面这一项。',
-                  style: TextStyle(color: scheme.outline, fontSize: 12)),
-            ),
             _row(context, '恢复出厂状态', '数据 + 设置全清，回到第一次打开', trailing: TextButton(
               onPressed: state.canClearCache ? _clearAll : null,
               style: TextButton.styleFrom(foregroundColor: scheme.error),
@@ -1945,85 +2060,6 @@ class _SettingsViewState extends State<SettingsView> {
             )),
             if (!state.canClearCache)
               Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('有任务正在运行，暂停后才能清理。', style: TextStyle(color: scheme.outline, fontSize: 12))),
-          ],
-        ]),
-        _section(context, '占用分析', [
-          _row(context, '照片原件合计', fmtBytes(state.totalPhotoBytes),
-              trailing: Text('${fmt(state.files.length)} 个文件', style: TextStyle(color: scheme.outline, fontSize: 12))),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Text('按类型', style: TextStyle(color: scheme.outline, fontSize: 12)),
-          ),
-          for (final e in state.bytesByKind.entries)
-            _barRow(context, e.key, e.value,
-                state.totalPhotoBytes == 0 ? 0 : e.value / state.totalPhotoBytes,
-                '${state.files.where((f) => (e.key == '视频' ? f.isVideo : (e.key == '实况照片' ? (!f.isVideo && f.isMotion) : (!f.isVideo && !f.isMotion)))).length} 个'),
-          for (final e in state.bytesByFormat.entries)
-            _row(context, '  ${e.key.replaceFirst('.', '').toUpperCase()}', fmtBytes(e.value)),
-          const SizedBox(height: 2),
-          for (final e in state.bytesByFolder())
-            _row(context, '  ${e.key}', fmtBytes(e.value),
-                trailing: Text(
-                    '${(e.value / (state.totalPhotoBytes == 0 ? 1 : state.totalPhotoBytes) * 100).toStringAsFixed(1)}%',
-                    style: TextStyle(color: scheme.outline, fontSize: 12))),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 2),
-            child: Text('按年份', style: TextStyle(color: scheme.outline, fontSize: 12)),
-          ),
-          for (final e in state.bytesByYear(n: 8))
-            _barRow(context, '${e.key} 年', e.value,
-                state.totalPhotoBytes == 0 ? 0 : e.value / state.totalPhotoBytes, ''),
-          Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 2),
-            child: Text('按月份（最近 8 个月）', style: TextStyle(color: scheme.outline, fontSize: 12)),
-          ),
-          for (final m in state.bytesByMonth(n: 8))
-            _barRow(context, m.month, m.bytes,
-                state.totalPhotoBytes == 0 ? 0 : m.bytes / state.totalPhotoBytes, '${fmt(m.count)} 张'),
-          Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 2),
-            child: Text('按拍摄设备', style: TextStyle(color: scheme.outline, fontSize: 12)),
-          ),
-          for (final e in state.bytesByDevice())
-            _barRow(context, e.key, e.value,
-                state.totalPhotoBytes == 0 ? 0 : e.value / state.totalPhotoBytes, ''),
-          Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 2),
-            child: Text('地点', style: TextStyle(color: scheme.outline, fontSize: 12)),
-          ),
-          _row(context, '带定位的照片',
-              '${fmt(state.geoCoverage.located)} 张 · 约 ${state.geoCoverage.grids} 个地点片区',
-              trailing: Text('占 ${state.files.isEmpty ? '—' : '${(state.geoCoverage.located / state.files.length * 100).toStringAsFixed(0)}%'}',
-                  style: TextStyle(color: scheme.outline, fontSize: 12))),
-          const Divider(height: 1),
-          _row(context, '索引与缓存合计', fmtBytes(cacheBytes),
-              trailing: Text('占原件的 ${state.totalPhotoBytes == 0 ? '—' : '${((cacheBytes / state.totalPhotoBytes) * 100).toStringAsFixed(1)}%'}', style: TextStyle(color: scheme.outline, fontSize: 12))),
-          _row(context, '运行中引擎占用',
-              state.engineUsage.procs == 0
-                  ? '空闲'
-                  : '${state.engineUsage.procs} 个进程 · CPU ${state.engineUsage.cpu.toStringAsFixed(0)}% · 内存 ${fmtBytes(state.engineUsage.memKb * 1024)}'),
-          if (state.files.isNotEmpty) ...[
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.only(top: 10, bottom: 2),
-              child: Text('体积最大的文件', style: TextStyle(color: scheme.outline, fontSize: 12)),
-            ),
-            for (final f in state.biggestFiles(5))
-              InkWell(
-                onTap: () { state.select(f.fullPath); state.goTo(Section.photos); },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(children: [
-                    Icon(f.isVideo ? Icons.videocam_outlined : Icons.image_outlined, size: 16, color: scheme.outline),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(f.name, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis)),
-                    const SizedBox(width: 8),
-                    Text(f.sizeText, style: TextStyle(color: scheme.outline, fontSize: 12)),
-                  ]),
-                ),
-              ),
           ],
         ]),
         _section(context, '识别', [
@@ -2069,11 +2105,13 @@ class _SettingsViewState extends State<SettingsView> {
             contentPadding: EdgeInsets.zero,
             dense: true,
             title: const Text('缩略图进度', style: TextStyle(fontSize: 14)),
-            subtitle: Text(
-              state.jobs[JobKind.thumbs].isBusy
-                  ? '${fmt(state.jobs[JobKind.thumbs].done)} / ${fmt(state.jobs[JobKind.thumbs].total)} 张'
-                  : '${fmt(state.jobs[JobKind.thumbs].done)} 张已生成',
-              style: TextStyle(color: scheme.outline, fontSize: 12),
+            subtitle: ListenableBuilder(
+              listenable: state.jobs[JobKind.thumbs],
+              builder: (context, _) {
+                final job = state.jobs[JobKind.thumbs];
+                return Text(job.isBusy ? '${fmt(job.done)} / ${fmt(job.total)} 张' : '${fmt(job.done)} 张已生成',
+                  style: TextStyle(color: scheme.outline, fontSize: 12));
+              },
             ),
             trailing: TextButton(
               onPressed: state.jobs[JobKind.thumbs].state == JobState.running
@@ -2093,7 +2131,7 @@ class _SettingsViewState extends State<SettingsView> {
         ]),
         Padding(
           padding: const EdgeInsets.only(left: 4),
-          child: Text('相册小帮手只读取照片，不会修改或删除原图。', style: TextStyle(color: scheme.outline, fontSize: 12)),
+          child: Text('菜鱼照片小助手只读取照片，不会修改或删除原图。', style: TextStyle(color: scheme.outline, fontSize: 12)),
         ),
       ],
     );

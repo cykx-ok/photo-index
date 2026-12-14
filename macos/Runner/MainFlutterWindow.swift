@@ -27,6 +27,7 @@ class MainFlutterWindow: NSWindow {
     }
 
     super.awakeFromNib()
+    self.title = "菜鱼照片小助手"
 
     // 默认窗口给大一点：左侧栏 + 工具条 + 时间轴 + 信息面板，800×632 会让
     // 「导出与备份」这类长页面把关键内容挤到折线以下。取可视区域的 92%，

@@ -288,7 +288,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "jobNotify" -> {
                         try {
-                            val title = call.argument<String>("title") ?: "相册小帮手"
+                            val title = call.argument<String>("title") ?: "菜鱼照片小助手"
                             val text = call.argument<String>("text") ?: ""
                             val stop = call.argument<Boolean>("stop") == true
                             val finish = call.argument<Boolean>("finish") == true
@@ -679,7 +679,7 @@ class MainActivity : FlutterActivity() {
 
     private fun AndroidManifestStamp(ok: Int, failed: Int, ts: Long): String {
         val df = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA)
-        return "相册小帮手 · 本地备份\n生成时间：" + df.format(java.util.Date(ts)) +
+        return "菜鱼照片小助手 · 本地备份\n生成时间：" + df.format(java.util.Date(ts)) +
             "\n文件数：" + ok + (if (failed > 0) "（失败 " + failed + " 个）" else "") +
             "\n\n这是原始文件的逐字节副本，未压缩、未修改，抖音/网盘/移动硬盘都能直接用。"
     }

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../brand.dart';
+import 'media_api.dart';
+
 /// 一套配色。深色是原来的默认，浅色按同一套语义重新配过，保证对比度。
 class Pal {
   final Color bg;
@@ -19,21 +22,21 @@ class Pal {
 }
 
 const palDark = Pal(
-  bg: Color(0xFF101012),
-  surface: Color(0xFF1A1A1E),
-  surfaceHi: Color(0xFF23232A),
-  accent: Color(0xFF8B8CFF),
-  textPri: Color(0xFFEDEDF2),
-  textSec: Color(0xFF91919D),
+  bg: midnight,
+  surface: Color(0xFF19223F),
+  surfaceHi: Color(0xFF273254),
+  accent: mint,
+  textPri: Color(0xFFF5F6FF),
+  textSec: Color(0xFFAAB5D5),
 );
 
 const palLight = Pal(
-  bg: Color(0xFFF5F5F8),
+  bg: foam,
   surface: Color(0xFFFFFFFF),
-  surfaceHi: Color(0xFFEDEDF3),
-  accent: Color(0xFF5A5BE0),
-  textPri: Color(0xFF17171B),
-  textSec: Color(0xFF6C6C78),
+  surfaceHi: Color(0xFFDCECEF),
+  accent: lagoon,
+  textPri: Color(0xFF132C40),
+  textSec: Color(0xFF506874),
 );
 
 /// 0 跟随系统（默认深色）／1 浅色／2 深色
@@ -53,9 +56,21 @@ bool get isLight => identical(pal, palLight);
 /// 主题变更时 +1，根节点监听它整棵树重画
 final ValueNotifier<int> themeRev = ValueNotifier<int>(0);
 
+Future<void> setMobileTheme(int mode) async {
+  if (themeMode == mode) return;
+  themeMode = mode;
+  themeRev.value++;
+  try {
+    await MediaApi().kvSet('theme.mode', '$mode');
+  } on Exception {
+    return;
+  }
+}
+
 Color get cBg => pal.bg;
 Color get cSurface => pal.surface;
 Color get cSurfaceHi => pal.surfaceHi;
 Color get cAccent => pal.accent;
+Color get cOnAccent => isLight ? Colors.white : midnight;
 Color get cTextPri => pal.textPri;
 Color get cTextSec => pal.textSec;

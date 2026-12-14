@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/services.dart';
 
+import '../brand.dart';
 import 'app.dart';
 import 'media_api.dart';
 import 'motion.dart';
@@ -28,26 +29,40 @@ class MobileShellApp extends StatefulWidget {
   State<MobileShellApp> createState() => _MobileShellAppState();
 }
 
-class _MobileShellAppState extends State<MobileShellApp> {
+class _MobileShellAppState extends State<MobileShellApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _restore();
   }
 
+  @override
+  void didChangePlatformBrightness() {
+    if (themeMode == 0) themeRev.value++;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   Future<void> _restore() async {
+    final revision = themeRev.value;
+    try {
+      final saved = int.tryParse(await MediaApi().kvGet('theme.mode'));
+      if (mounted && revision == themeRev.value && saved != null && saved >= 0 && saved <= 2) {
+        themeMode = saved;
+        themeRev.value++;
+      }
+    } catch (_) {}
+    if (!mounted) return;
     // 后台任务的进度/完成通知要用：安卓 13+ 是运行时权限，拒了也不影响应用本身。
     // iOS 走临时授权（provisional），系统不会弹窗，通知安静进通知中心；
     // 想升级成横幅，去「设置」页点「通知」那行进系统设置。
     try {
       await MediaApi().requestNotify();
-    } catch (_) {}
-    try {
-      final v = await MediaApi().kvGet('theme.mode');
-      if (v != null && v.isNotEmpty) {
-        themeMode = int.tryParse(v) ?? themeMode;
-        themeRev.value++;
-      }
     } catch (_) {}
   }
 
@@ -70,7 +85,7 @@ class _MobileShellAppState extends State<MobileShellApp> {
               light ? Brightness.dark : Brightness.light,
         ));
         return MaterialApp(
-          title: '相册小帮手',
+          title: appName,
           debugShowCheckedModeBanner: false,
           // 日期选择器、复制粘贴菜单这些系统控件跟着中文走
           locale: const Locale('zh', 'CN'),
@@ -83,19 +98,7 @@ class _MobileShellAppState extends State<MobileShellApp> {
             useMaterial3: true,
             brightness: light ? Brightness.light : Brightness.dark,
             scaffoldBackgroundColor: _bg,
-            colorScheme: light
-                ? ColorScheme.light(
-                    primary: _accent,
-                    secondary: _accent,
-                    surface: _surface,
-                    onSurface: _textPri,
-                  )
-                : ColorScheme.dark(
-                    primary: _accent,
-                    secondary: _accent,
-                    surface: _surface,
-                    onSurface: _textPri,
-                  ),
+            colorScheme: seaColors(light ? Brightness.light : Brightness.dark),
             fontFamilyFallback: const ['Noto Sans CJK SC', 'PingFang SC'],
           ),
           home: const MobileShell(),
@@ -316,7 +319,7 @@ class _PrimaryButton extends StatelessWidget {
         onPressed: onTap,
         style: FilledButton.styleFrom(
           backgroundColor: onTap == null ? _surfaceHi : _accent,
-          foregroundColor: onTap == null ? _textSec : const Color(0xFF14142A),
+          foregroundColor: onTap == null ? _textSec : cOnAccent,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           padding: const EdgeInsets.symmetric(horizontal: 14),
         ),
@@ -1478,7 +1481,7 @@ class _LabTabState extends State<LabTab> {
                                 : _compose,
                             style: FilledButton.styleFrom(
                               backgroundColor: _accent,
-                              foregroundColor: const Color(0xFF14142A),
+                              foregroundColor: cOnAccent,
                               padding: const EdgeInsets.symmetric(vertical: 12),
                               shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10)),
@@ -1699,20 +1702,13 @@ class _SettingsTabState extends State<SettingsTab> {
     });
   }
 
-  Future<void> _setTheme(int mode) async {
-    setState(() => themeMode = mode);
-    themeRev.value++;
-    try {
-      await widget.state.api.kvSet('theme.mode', '$mode');
-    } catch (_) {}
-  }
-
   Widget _themeCard() {
-    const opts = [('跟随系统', 0), ('浅色', 1), ('深色', 2)];
+    const opts = [('深海', 2), ('白天', 1), ('跟随系统', 0)];
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const Center(child: FishCurrent(width: 190)),
           Text('外观',
               style: TextStyle(
                   color: _textPri,
@@ -1724,7 +1720,7 @@ class _SettingsTabState extends State<SettingsTab> {
               for (final o in opts)
                 Expanded(
                   child: GestureDetector(
-                    onTap: () => _setTheme(o.$2),
+                    onTap: () => setMobileTheme(o.$2),
                     child: Container(
                       margin: const EdgeInsets.only(right: 8),
                       padding: const EdgeInsets.symmetric(vertical: 9),
@@ -2143,7 +2139,7 @@ class _SettingsTabState extends State<SettingsTab> {
     // 打包 30MB 也要几十秒，切到后台得看得见进度
     state.jobStart('backup', '打包本地备份', 0);
     try {
-      final r = await state.api.backupZip(items, '相册小帮手备份_${_stamp()}.zip');
+      final r = await state.api.backupZip(items, '${appName}备份_${_stamp()}.zip');
       final note = r == null
           ? '打包失败'
           : '备份好了：${r['count']} 个文件，'
@@ -2654,8 +2650,8 @@ class _SettingsTabState extends State<SettingsTab> {
                             children: [
                               Text(
                                 Platform.isIOS
-                                    ? '相册小帮手 · iOS 版 0.6.5'
-                                    : '相册小帮手 · 安卓版 0.6.5',
+                                    ? '$appName · iOS 版 0.6.5'
+                                    : '$appName · 安卓版 0.6.5',
                                   style: TextStyle(
                                       color: _textPri,
                                       fontSize: 13.5,

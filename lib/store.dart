@@ -95,6 +95,81 @@ class FaceCluster {
 
 }
 
+class _StorageStats {
+  final String root;
+  int total = 0;
+  final largest = <int>[];
+  late final Map<String, int> kinds;
+  late final Map<String, int> counts;
+  late final Map<String, int> formats;
+  late final List<MapEntry<String, int>> folders;
+  late final List<MapEntry<String, int>> years;
+  late final List<MapEntry<String, int>> devices;
+  late final List<({String month, int bytes, int count})> months;
+  late final ({int located, int grids}) coverage;
+
+  _StorageStats(List<MediaFile> files, this.root) {
+    final typeBytes = {'普通图片': 0, '实况照片': 0, '视频': 0};
+    final typeCounts = Map.of(typeBytes);
+    final byFormat = <String, int>{};
+    final byFolder = <String, int>{};
+    final byDevice = <String, int>{};
+    final byYear = <int, int>{};
+    final byMonth = <int, int>{};
+    final monthCounts = <int, int>{};
+    final grids = <(int, int)>{};
+    var located = 0;
+    final prefix = root.isEmpty || root.endsWith('/') ? root : '$root/';
+    for (var index = 0; index < files.length; index++) {
+      final file = files[index];
+      final size = file.size;
+      total += size;
+      final video = file.isVideo;
+      final type = video ? '视频' : file.isMotion ? '实况照片' : '普通图片';
+      typeBytes[type] = typeBytes[type]! + size;
+      typeCounts[type] = typeCounts[type]! + 1;
+      byFormat[file.suffix] = (byFormat[file.suffix] ?? 0) + size;
+      final start = file.fullPath.startsWith(prefix) ? prefix.length : 0;
+      final end = file.fullPath.indexOf('/', start);
+      final folder = end < 0 ? '（根目录）' : file.fullPath.substring(start, end);
+      byFolder[folder] = (byFolder[folder] ?? 0) + size;
+      final date = file.effectiveDate;
+      final month = date.year * 100 + date.month;
+      byYear[date.year] = (byYear[date.year] ?? 0) + size;
+      byMonth[month] = (byMonth[month] ?? 0) + size;
+      monthCounts[month] = (monthCounts[month] ?? 0) + 1;
+      if (!video) {
+        final model = file.model?.trim() ?? '';
+        final make = file.make?.trim() ?? '';
+        final device = model.isNotEmpty ? model : make.isNotEmpty ? make : '未知设备';
+        byDevice[device] = (byDevice[device] ?? 0) + size;
+      }
+      if (file.gpsLat != null && file.gpsLon != null) {
+        located++;
+        grids.add(((file.gpsLat! * 2).round(), (file.gpsLon! * 2).round()));
+      }
+      if (largest.length < 5 || size > files[largest.last].size) {
+        final position = largest.indexWhere((other) => files[other].size < size);
+        largest.insert(position < 0 ? largest.length : position, index);
+        if (largest.length > 5) largest.removeLast();
+      }
+    }
+    List<MapEntry<String, int>> ranked(Map<String, int> values) =>
+        values.entries.toList()..sort((first, second) => second.value.compareTo(first.value));
+    kinds = Map.unmodifiable(typeBytes);
+    counts = Map.unmodifiable(typeCounts);
+    formats = Map.unmodifiable(Map.fromEntries(ranked(byFormat).take(6)));
+    folders = ranked(byFolder);
+    devices = ranked(byDevice);
+    years = [for (final year in byYear.keys.toList()..sort()) MapEntry('$year', byYear[year]!)].reversed.toList();
+    months = [
+      for (final month in byMonth.keys.toList()..sort())
+        (month: '${month ~/ 100}-${(month % 100).toString().padLeft(2, '0')}', bytes: byMonth[month]!, count: monthCounts[month]!),
+    ].reversed.toList();
+    coverage = (located: located, grids: grids.length);
+  }
+}
+
 /// 一项占用空间：缓存/索引（可以清理）或照片原件（不清理）。
 class StorageItem {
   final String label;
@@ -107,6 +182,7 @@ class StorageItem {
   const StorageItem(this.label, this.bytes,
       {this.isCache = true, this.hint = '', this.key = ''});
   bool get deletable => key.isNotEmpty;
+  bool get clearable => isCache && deletable;
 }
 
 String _fmtCount(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
@@ -142,6 +218,7 @@ class AppState extends ChangeNotifier {
   List<MediaFile> get files => _files;
   set files(List<MediaFile> value) {
     _files = value;
+    _storageStats = null;
     _clusterRequest++;
     _filesByPath = null;
     _autoThumbKicked = false;
@@ -326,7 +403,11 @@ class AppState extends ChangeNotifier {
         root = j['root'] as String? ?? '';
         autoAnalyze = j['autoAnalyze'] as bool? ?? false;
         accuratePhotos = j['accuratePhotos'] as bool? ?? false;
-        themeMode = j['themeMode'] as String? ?? 'system';
+        themeMode = switch (j['themeMode']) {
+          'system' => 'system',
+          'light' => 'light',
+          _ => 'dark',
+        };
         photoKind = j['photoKind'] as String? ?? 'all';
         byDay = j['byDay'] as bool? ?? true;
         final extent = j['thumbnailExtent'];
@@ -444,7 +525,7 @@ class AppState extends ChangeNotifier {
   bool accuratePhotos = false;
 
   /// 外观：system / light / dark。
-  String themeMode = 'system';
+  String themeMode = 'dark';
 
   /// 照片页的类型筛选：all / image / video / motion。
   /// 和「按天」一样只是这个页面的视图开关，不再单独占侧栏一项。
@@ -1353,7 +1434,7 @@ class AppState extends ChangeNotifier {
     final dir = exportDir;
     if (dir == null || !Directory(dir).existsSync()) return null;
     final stamp = dir.split('/').last.replaceAll(' ', '_').replaceAll(':', '');
-    final zip = '${EnginePaths.home}/Desktop/相册小帮手备份_$stamp.zip';
+    final zip = '${EnginePaths.home}/Desktop/菜鱼照片小助手备份_$stamp.zip';
     try {
       final r = await Process.run('ditto', ['-c', '-k', '--norsrc', '--keepParent', dir, zip]);
       if (r.exitCode != 0) return null;
@@ -1741,11 +1822,31 @@ class AppState extends ChangeNotifier {
 
   static bool thumbExists(String fullPath) => _thumbnailNames.contains('${thumbName(fullPath)}.jpg');
 
-  /// 照片原件合计大小（不含索引/缓存）
-  int get totalPhotoBytes => files.fold<int>(0, (s, f) => s + f.size);
+  _StorageStats? _storageStats;
+  bool get storageReady => _storageStats?.root == root;
+
+  static Future<_StorageStats> _calculateStorage(List<MediaFile> library, String folder) =>
+      Isolate.run(() => _StorageStats(library, folder));
+
+  Future<void> prepareStorage() async {
+    if (storageReady) return;
+    final library = files;
+    final result = await _calculateStorage(library, root);
+    if (identical(library, files) && result.root == root) _storageStats = result;
+  }
+
+  _StorageStats get _stats {
+    final cached = _storageStats;
+    if (cached != null && cached.root == root) return cached;
+    return _storageStats = _StorageStats(files, root);
+  }
+
+  int get totalPhotoBytes => _stats.total;
+  Map<String, int> get countsByKind => _stats.counts;
 
   /// 体积最大的 N 个文件
   List<MediaFile> biggestFiles([int n = 5]) {
+    if (n <= 5) return [for (final index in _stats.largest.take(n)) files[index]];
     final list = [...files]..sort((a, b) => b.size.compareTo(a.size));
     return list.take(n).toList();
   }
@@ -1765,97 +1866,34 @@ class AppState extends ChangeNotifier {
   }
 
   /// 照片按后缀的体积分布，用于“空间去哪了”的粗分类
-  Map<String, int> get bytesByFormat {
-    final out = <String, int>{};
-    for (final f in files) {
-      out[f.suffix] = (out[f.suffix] ?? 0) + f.size;
-    }
-    final entries = out.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-    return {for (final e in entries.take(6)) e.key: e.value};
-  }
+  Map<String, int> get bytesByFormat => _stats.formats;
 
   /// 按“照片类型”分类的体积：普通图片 / 实况照片 / 视频。
   /// 实况照片本身是 HEIC+一段 MOV，用户感知上是一张图，单独算一类。
-  Map<String, int> get bytesByKind {
-    var plain = 0, motion = 0, video = 0;
-    for (final f in files) {
-      if (f.isVideo) {
-        video += f.size;
-      } else if (f.isMotion) {
-        motion += f.size;
-      } else {
-        plain += f.size;
-      }
-    }
-    return {'普通图片': plain, '实况照片': motion, '视频': video};
-  }
+  Map<String, int> get bytesByKind => _stats.kinds;
 
   /// 按年：每年的体积和数量，用于“哪一年占得最多”。
   List<MapEntry<String, int>> bytesByYear({int n = 40}) {
-    final out = <String, int>{};
-    for (final f in files) {
-      final k = '${f.effectiveDate.year}';
-      out[k] = (out[k] ?? 0) + f.size;
-    }
-    final e = out.entries.toList()..sort((a, b) => b.key.compareTo(a.key));
-    return e.take(n).toList();
+    return _stats.years.take(n).toList();
   }
 
   /// 按年月：最近 n 个月，顺带给出每月张数。
   List<({String month, int bytes, int count})> bytesByMonth({int n = 12}) {
-    final bytes = <String, int>{};
-    final count = <String, int>{};
-    for (final f in files) {
-      final d = f.effectiveDate;
-      final k = '${d.year}-${d.month.toString().padLeft(2, '0')}';
-      bytes[k] = (bytes[k] ?? 0) + f.size;
-      count[k] = (count[k] ?? 0) + 1;
-    }
-    final keys = bytes.keys.toList()..sort((a, b) => b.compareTo(a));
-    return [for (final k in keys.take(n)) (month: k, bytes: bytes[k]!, count: count[k]!)];
+    return _stats.months.take(n).toList();
   }
 
   /// 按拍摄设备：型号（没有型号就用品牌），回答“哪个设备拍的最占空间”。
   List<MapEntry<String, int>> bytesByDevice({int n = 5}) {
-    final out = <String, int>{};
-    for (final f in files) {
-      if (f.isVideo) continue;
-      final d = (f.model?.trim().isNotEmpty ?? false)
-          ? f.model!.trim()
-          : ((f.make?.trim().isNotEmpty ?? false) ? f.make!.trim() : '未知设备');
-      out[d] = (out[d] ?? 0) + f.size;
-    }
-    final e = out.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-    return e.take(n).toList();
+    return _stats.devices.take(n).toList();
   }
 
   /// 有定位信息的照片数，以及大致覆盖的城市数（0.5° 网格 ≈ 50km 粗聚类）。
-  ({int located, int grids}) get geoCoverage {
-    var located = 0;
-    final grids = <String>{};
-    for (final f in files) {
-      if (f.gpsLat == null || f.gpsLon == null) continue;
-      located++;
-      grids.add('${(f.gpsLat! * 2).round()},${(f.gpsLon! * 2).round()}');
-    }
-    return (located: located, grids: grids.length);
-  }
+  ({int located, int grids}) get geoCoverage => _stats.coverage;
 
   /// 按一级子目录分组的体积（前 n 个）。用户问“占用到底花在哪”，
   /// 格式只能回答一半，另一半是“哪个文件夹占得最多”。
   List<MapEntry<String, int>> bytesByFolder([int n = 5]) {
-    final out = <String, int>{};
-    final base = root.isEmpty ? '' : (root.endsWith('/') ? root : '$root/');
-    for (final f in files) {
-      var rel = f.fullPath;
-      if (base.isNotEmpty && rel.startsWith(base)) rel = rel.substring(base.length);
-      final seg = rel.split('/');
-      // 直接躺在根目录的照片单独归一类，否则会被并进“其他”
-      final key = seg.length <= 1 ? '（根目录）' : seg.first;
-      out[key] = (out[key] ?? 0) + f.size;
-    }
-    final entries = out.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-    return entries.take(n).toList();
+    return _stats.folders.take(n).toList();
   }
 
   // ---------- 设置：空间占用与清空 ----------
@@ -1869,13 +1907,13 @@ class AppState extends ChangeNotifier {
         return 0;
       }
     }
-    Future<int> dirSize(String p) async {
+    Future<int> dirSize(String p) => Isolate.run(() {
       try {
         var total = 0;
-        await for (final e in Directory(p).list(recursive: true, followLinks: false)) {
+        for (final e in Directory(p).listSync(recursive: true, followLinks: false)) {
           if (e is File) {
             try {
-              total += await e.length();
+              total += e.lengthSync();
             } catch (_) {}
           }
         }
@@ -1883,7 +1921,7 @@ class AppState extends ChangeNotifier {
       } catch (_) {
         return 0;
       }
-    }
+    });
     final dir = EnginePaths.supportDir;
     final items = [
       StorageItem('照片索引', await size('$dir/scan-cache.json'), hint: '文件名、时间、尺寸等', key: 'index'),
@@ -1902,11 +1940,7 @@ class AppState extends ChangeNotifier {
       StorageItem('导出副本', await dirSize('${EnginePaths.home}/Pictures/相册导出'),
           isCache: false, hint: '导出的压缩副本，删了不影响原图', key: 'export'),
     ];
-    final originals = files.fold<int>(0, (s, f) => s + f.size);
-    return [
-      ...items,
-      StorageItem('照片原件', originals, isCache: false, hint: '${_fmtCount(files.length)} 个文件，不会被清理'),
-    ];
+    return items;
   }
 
   bool get canClearCache => !jobs.jobs.values.any((j) => j.isRunning);
@@ -1916,18 +1950,23 @@ class AppState extends ChangeNotifier {
   Future<bool> clearStorage(String key) async {
     if (!canClearCache) return false;
     final dir = EnginePaths.supportDir;
+    var complete = true;
     Future<void> delFile(String p) async {
       try {
         final f = File(p);
         if (await f.exists()) await f.delete();
-      } catch (_) {}
+      } on FileSystemException {
+        complete = false;
+      }
     }
 
     Future<void> delDir(String p) async {
       try {
         final d = Directory(p);
         if (await d.exists()) await d.delete(recursive: true);
-      } catch (_) {}
+      } on FileSystemException {
+        complete = false;
+      }
     }
 
     switch (key) {
@@ -1955,7 +1994,11 @@ class AppState extends ChangeNotifier {
         break;
       case 'thumbs':
         await delDir(thumbDir);
-        _thumbnailNames.clear();
+        if (complete) {
+          _thumbnailNames.clear();
+        } else {
+          _thumbnailNames = await _loadThumbnailIndex(thumbDir);
+        }
         break;
       case 'covers':
         await delDir('$dir/face_covers');
@@ -1980,7 +2023,7 @@ class AppState extends ChangeNotifier {
     }
     _saveSettings();
     notifyListeners();
-    return true;
+    return complete;
   }
 
   /// 清空索引和识别结果（不动照片原图，也不动人脸分析库，除非 [includeFace]）。
@@ -2089,7 +2132,7 @@ class AppState extends ChangeNotifier {
     autoAnalyze = false;
     autoThumbs = false;
     accuratePhotos = false;
-    themeMode = 'system';
+    themeMode = 'dark';
     photoKind = 'all';
     byDay = true;
     thumbnailExtent = 180;

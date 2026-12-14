@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../brand.dart';
 import 'media_api.dart';
 import 'motion.dart';
 import 'similar.dart';
@@ -23,23 +24,17 @@ class MobileApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: '相册小帮手',
+    return ValueListenableBuilder<int>(valueListenable: themeRev, builder: (_, _, _) => MaterialApp(
+      title: appName,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
-        brightness: Brightness.dark,
         scaffoldBackgroundColor: _bg,
-        colorScheme: ColorScheme.dark(
-          primary: _accent,
-          secondary: _accent,
-          surface: _surface,
-          onSurface: _textPri,
-        ),
+        colorScheme: seaColors(isLight ? Brightness.light : Brightness.dark),
         fontFamilyFallback: const ['Noto Sans CJK SC', 'PingFang SC'],
       ),
-      home: const HomePage(),
-    );
+      home: HomePage(),
+    ));
   }
 }
 
@@ -782,24 +777,18 @@ class _TopBar extends StatelessWidget {
                   )
                 : Row(
                     children: [
-                      Text(
-                        '相册小帮手',
-                        style: TextStyle(
-                          color: _textPri,
-                          fontSize: 21,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                        ),
+                      IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                        tooltip: isLight ? '切换到深海' : '切换到白天',
+                        onPressed: () => setMobileTheme(isLight ? 2 : 1),
+                        icon: const FishMark(32),
                       ),
-                      const SizedBox(width: 7),
-                      Text(
-                        '$total',
-                        style: TextStyle(
-                          color: _textSec,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
+                      const SizedBox(width: 4),
+                      Expanded(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        FittedBox(fit: BoxFit.scaleDown, child: Text(appName, style: TextStyle(color: _textPri, fontSize: 17, fontWeight: FontWeight.w700))),
+                        Text('$total 项', style: TextStyle(color: _textSec, fontSize: 11)),
+                      ])),
                       if (loading)
                         SizedBox(
                           width: 11,
@@ -809,7 +798,6 @@ class _TopBar extends StatelessWidget {
                             color: _textSec,
                           ),
                         ),
-                      const Spacer(),
                       _TopIcon(
                         icon: Icons.search_rounded,
                         onTap: onToggleSearch,
@@ -1079,10 +1067,10 @@ class _TileState extends State<_Tile> {
                   ),
                 ),
                 child: widget.selected
-                    ? const Icon(
+                    ? Icon(
                         Icons.check_rounded,
                         size: 13,
-                        color: Color(0xFF14142A),
+                        color: cOnAccent,
                       )
                     : null,
               ),
@@ -1233,19 +1221,7 @@ class _PermissionScreen extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 62,
-                    height: 62,
-                    decoration: BoxDecoration(
-                      color: _accent.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Icon(
-                      Icons.photo_library_outlined,
-                      color: _accent,
-                      size: 30,
-                    ),
-                  ),
+                  const Center(child: FishCurrent(width: 224)),
                   const SizedBox(height: 22),
                   Text(
                     '允许访问你的相册',
@@ -1257,7 +1233,7 @@ class _PermissionScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    '相册小帮手只读取本机的照片和视频，用来看图、找视频、做整理。'
+                    '$appName只读取本机的照片和视频，用来看图、找视频、做整理。'
                     '不上传、不改动、不删除任何原文件。',
                     style: TextStyle(
                       color: _textSec,
@@ -1272,7 +1248,7 @@ class _PermissionScreen extends StatelessWidget {
                     child: FilledButton(
                       style: FilledButton.styleFrom(
                         backgroundColor: _accent,
-                        foregroundColor: const Color(0xFF14142A),
+                        foregroundColor: cOnAccent,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),

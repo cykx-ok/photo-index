@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photo_index_app/brand.dart';
 import 'package:photo_index_app/jobs.dart';
 import 'package:photo_index_app/main.dart';
 import 'package:photo_index_app/scanner.dart';
@@ -20,6 +21,16 @@ MediaFile video(String name) => MediaFile(
 
 void main() {
   final files = [video('Summer.mov'), video('Winter.mov')];
+
+  test('昼夜主题的正文、辅助文字和主按钮可读', () {
+    for (final brightness in Brightness.values) {
+      final colors = seaColors(brightness);
+      for (final pair in [(colors.onSurface, colors.surface), (colors.outline, colors.surfaceContainerLow), (colors.onPrimary, colors.primary)]) {
+        final luminance = [pair.$1.computeLuminance(), pair.$2.computeLuminance()]..sort();
+        expect((luminance.last + 0.05) / (luminance.first + 0.05), greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
 
   test('连续搜索、退格、切换范围和等量换库不复用过期结果', () {
     final state = AppState(JobManager(File('/demo/jobs.json')))
@@ -74,6 +85,8 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async => chosen);
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(const PhotoIndexApp());
+    expect(find.text('菜鱼照片小助手'), findsOneWidget);
+    expect(Theme.of(tester.element(find.byType(SeaBanner))).brightness, Brightness.dark);
     await tester.tap(find.text('选择照片文件夹'));
     await tester.pumpAndSettle();
     expect(find.text('开始扫描'), findsNothing);
@@ -81,6 +94,12 @@ void main() {
     await tester.tap(find.text('浏览…'));
     await tester.pumpAndSettle();
     expect(find.text('/demo'), findsOneWidget);
+    await tester.tap(find.byTooltip('切换到白天'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(find.byType(SeaBanner))).brightness, Brightness.light);
+    expect(find.text('/demo'), findsOneWidget);
+    await tester.tap(find.byTooltip('切换到深海'));
+    await tester.pumpAndSettle();
     expect(find.text('开始扫描'), findsOneWidget);
   });
 
@@ -132,6 +151,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(appState.visible, [files.first]);
     expect(find.text('视频信息'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('切换到白天'));
+    await tester.tap(find.byTooltip('切换到白天'));
+    await tester.pumpAndSettle();
+    expect(appState.themeMode, 'light');
+    expect(find.text('Summer'), findsOneWidget);
+    expect(appState.selectedPath, files.first.fullPath);
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(appState.query, isEmpty);

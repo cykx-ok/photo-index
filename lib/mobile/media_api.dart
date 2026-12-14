@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 /// （iOS 侧已开 UIFileSharingEnabled，用户在「文件」里能直接看到这几层）
 String outPlace([String? sub]) {
   if (Platform.isIOS) {
-    return sub == null ? '文件 App › 相册小帮手' : '文件 App › 相册小帮手 › $sub';
+    return sub == null ? '文件 App › 菜鱼照片小助手' : '文件 App › 菜鱼照片小助手 › $sub';
   }
   return sub == null ? '下载 / 相册小帮手' : '下载 / 相册小帮手 / $sub';
 }

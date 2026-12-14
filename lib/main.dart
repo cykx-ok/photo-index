@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'brand.dart';
 import 'jobs.dart';
 import 'scanner.dart';
 import 'store.dart';
@@ -13,17 +14,7 @@ import 'views.dart';
 void main() => runApp(const PhotoIndexApp());
 
 ThemeData _desktopTheme(Brightness brightness) {
-  final dark = brightness == Brightness.dark;
-  final colors = ColorScheme.fromSeed(
-    seedColor: const Color(0xFF485BD6),
-    brightness: brightness,
-  ).copyWith(
-    primary: dark ? const Color(0xFFB5C4FF) : const Color(0xFF354EC4),
-    surface: dark ? const Color(0xFF17191F) : Colors.white,
-    surfaceContainerLow: dark ? const Color(0xFF1E2129) : const Color(0xFFF6F7FB),
-    surfaceContainerHigh: dark ? const Color(0xFF2C303C) : const Color(0xFFEEF1F7),
-    outline: dark ? const Color(0xFFA9B0C1) : const Color(0xFF60697B),
-  );
+  final colors = seaColors(brightness);
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
   return ThemeData(
     colorScheme: colors,
@@ -37,20 +28,18 @@ ThemeData _desktopTheme(Brightness brightness) {
   );
 }
 
-class _LibraryMark extends StatelessWidget {
-  final double size;
-  const _LibraryMark(this.size);
+class _ThemeSwitch extends StatelessWidget {
+  const _ThemeSwitch();
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(
-      gradient: const LinearGradient(colors: [Color(0xFF397EEB), Color(0xFF6244CD)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-      borderRadius: BorderRadius.circular(size * 0.28),
-    ),
-    child: Icon(Icons.photo_library_rounded, size: size * 0.58, color: Colors.white),
-  );
+  Widget build(BuildContext context) {
+    final night = Theme.of(context).brightness == Brightness.dark;
+    return IconButton(
+      tooltip: night ? '切换到白天' : '切换到深海',
+      onPressed: () => appState.setThemeMode(night ? 'light' : 'dark'),
+      icon: Icon(night ? Icons.light_mode_rounded : Icons.nightlight_round, size: 19, color: night ? peach : lagoon),
+    );
+  }
 }
 
 class PhotoIndexApp extends StatelessWidget {
@@ -63,7 +52,7 @@ class PhotoIndexApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) => MaterialApp(
-      title: '相册小帮手',
+      title: appName,
       debugShowCheckedModeBanner: false,
       theme: _light,
       darkTheme: _dark,
@@ -136,7 +125,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
       _jobStates[job.kind] = job.state;
       transitioned = true;
     }
-    if (transitioned || const {Section.tasks, Section.settings, Section.export, Section.similar}.contains(appState.section)) {
+    if (transitioned || const {Section.tasks, Section.export, Section.similar}.contains(appState.section)) {
       _rebuild();
     }
   }
@@ -425,7 +414,9 @@ class _Splash extends StatelessWidget {
     return Scaffold(
       body: Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.photo_library_rounded, size: 56, color: scheme.primary),
+          const FishCurrent(width: 292),
+          const SizedBox(height: 14),
+          Text(appName, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
           const SizedBox(height: 16),
           Text('正在打开索引…', style: TextStyle(color: scheme.outline, fontSize: 14)),
         ]),
@@ -499,24 +490,28 @@ class _WelcomeState extends State<_Welcome> {
     final job = jobs[JobKind.scan];
     final message = _hint.isNotEmpty ? _hint : job.state == JobState.error ? '扫描失败，请检查文件夹读取权限后重试' : '';
     return Scaffold(
-      backgroundColor: scheme.surfaceContainerLow,
+      backgroundColor: scheme.surfaceContainerLowest,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Container(
-          width: 520,
+          width: 560,
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: scheme.surface,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.55)),
             boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 32, offset: const Offset(0, 10))],
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(40),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Stack(children: [
+            SeaBanner(),
+            Positioned(top: 4, right: 4, child: _ThemeSwitch()),
+          ]),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(32, 24, 32, 22),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Align(alignment: Alignment.centerLeft, child: _LibraryMark(60)),
-              const SizedBox(height: 22),
-              Text(job.isBusy ? '正在整理你的相册' : '从一个照片文件夹开始', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+              Text(job.isBusy ? (job.isRunning ? '正在整理你的相册' : '扫描已暂停') : '从一个照片文件夹开始', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               Text(
                   '自动整理子文件夹里的照片和视频，按日期浏览，也能按人物或图中文字查找。',
@@ -574,6 +569,7 @@ class _WelcomeState extends State<_Welcome> {
               ]),
             ]),
           ),
+          ]),
         ),
         ),
       ),
@@ -640,13 +636,18 @@ class _Sidebar extends StatelessWidget {
       child: SafeArea(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 12, 20),
+            padding: const EdgeInsets.fromLTRB(14, 18, 10, 0),
             child: Row(children: [
-              const _LibraryMark(30),
-              const SizedBox(width: 10),
-              Text('相册小帮手', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              const FishMark(42),
+              const SizedBox(width: 9),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                FittedBox(fit: BoxFit.scaleDown, child: Text(appName, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+                const SizedBox(height: 3),
+                Text('CAIYU  /  PHOTOS', style: TextStyle(fontSize: 9, letterSpacing: 1.4, fontWeight: FontWeight.w600, color: scheme.primary)),
+              ])),
             ]),
           ),
+          const FishCurrent(ripplesOnly: true),
           Expanded(
             child: ListView(padding: const EdgeInsets.only(bottom: 12), children: [
               // 「照片 / 按天 / 实况」合并成一个「照片」页，里面的按钮区分类型和视图
@@ -660,12 +661,16 @@ class _Sidebar extends StatelessWidget {
               item(Section.lab, Icons.science_rounded, '实况互转', null),
               const Divider(indent: 20, endIndent: 20, height: 24),
               item(Section.tasks, Icons.pending_actions_rounded, '任务', null),
-              item(Section.settings, Icons.settings_outlined, '设置', null),
             ]),
           ),
           const Divider(height: 1),
+          Row(children: [
+            Expanded(child: item(Section.settings, Icons.settings_outlined, '设置', null)),
+            const _ThemeSwitch(),
+            const SizedBox(width: 8),
+          ]),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 12, 12),
+            padding: const EdgeInsets.fromLTRB(16, 0, 12, 8),
             child: Row(children: [
               Icon(Icons.folder_open_rounded, size: 16, color: scheme.outline),
               const SizedBox(width: 8),
