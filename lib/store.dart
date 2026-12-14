@@ -248,12 +248,23 @@ class AppState extends ChangeNotifier {
   String? _similarTarget;
 
   String get query => _query;
-  set query(String value) { _query = value; notifyListeners(); }
+  set query(String value) {
+    if (_query == value) return;
+    _query = value;
+    _checkSelection();
+    notifyListeners();
+  }
+
+  void _checkSelection() {
+    if (selectedPath == null || (section != Section.photos && section != Section.text)) return;
+    if (!visible.any((file) => file.fullPath == selectedPath)) selectedPath = null;
+  }
 
   bool get searchInImageText => _searchInImageText;
   set searchInImageText(bool value) {
     _searchInImageText = value;
     if (value) unawaited(ensureOcr());
+    _checkSelection();
     notifyListeners();
   }
 
@@ -392,6 +403,7 @@ class AppState extends ChangeNotifier {
 
   void goTo(Section s) {
     section = s;
+    _checkSelection();
     if (s == Section.text) unawaited(ensureOcr());
     _similarTarget = null;
     _saveSettings();
@@ -431,6 +443,7 @@ class AppState extends ChangeNotifier {
     if (photoKind == v) return;
     photoKind = v;
     _visCache = null;
+    _checkSelection();
     _saveSettings();
     notifyListeners();
   }

@@ -237,6 +237,26 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     final needSetup = appState.root.isEmpty || appState.files.isEmpty;
     if (needSetup) return const _Welcome();
 
+    final searchable = appState.section == Section.photos || appState.section == Section.text;
+    final selection = appState.selectedPath;
+    return CallbackShortcuts(
+      bindings: {
+        if (searchable)
+          const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+            _searchFocus.requestFocus();
+            _search.selection = TextSelection(baseOffset: 0, extentOffset: _search.text.length);
+          },
+        if (searchable && selection != null)
+          const SingleActivator(LogicalKeyboardKey.keyO, meta: true): () {
+            final item = appState.byPath(selection);
+            if (item != null) _open(item);
+          },
+      },
+      child: Focus(autofocus: true, child: _library()),
+    );
+  }
+
+  Widget _library() {
     return Scaffold(
       body: Column(children: [
         // 有任务在运行时，顶部显示一条细细的进度线
@@ -248,19 +268,10 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
         Expanded(
           child: Row(children: [
             _Sidebar(),
-            Expanded(child: CallbackShortcuts(
-              bindings: {
-                if (appState.section == Section.photos || appState.section == Section.text)
-                  const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
-                    _searchFocus.requestFocus();
-                    _search.selection = TextSelection(baseOffset: 0, extentOffset: _search.text.length);
-                  },
-              },
-              child: Focus(autofocus: true, child: Column(children: [
-                _Header(controller: _search, focus: _searchFocus, onChanged: _searchChanged, onClear: _clearSearch),
-                Expanded(child: _body()),
-              ])),
-            )),
+            Expanded(child: Column(children: [
+              _Header(controller: _search, focus: _searchFocus, onChanged: _searchChanged, onClear: _clearSearch),
+              Expanded(child: _body()),
+            ])),
             if (appState.selectedPath != null && const [Section.photos, Section.text, Section.people, Section.similar].contains(appState.section))
               _Inspector(onOpen: _open, onPlayMotion: _playMotion, onToast: _toast),
           ]),
