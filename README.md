@@ -17,7 +17,7 @@
 
 ![菜鱼桌面版：按天浏览、平铺、按文件名搜索山野、打开大图、切换白天主题](screenshots/demo.gif)
 
-> **v0.6.5 安装包已于 2026-12-14 重新打包**：下载到的就是新版「菜鱼照片小助手」，深海 / 白天双主题、新的导航与搜索。沿用原索引目录（`~/Library/Application Support/相册小帮手/`），无需手动迁移。
+> **v0.6.5 三端安装包已于 2026-12-14 重新打包**：macOS / Android / iOS 下载到的都是新版「菜鱼照片小助手」，深海 / 白天双主题、新的导航与搜索、预览翻页快捷键。沿用原索引目录（`~/Library/Application Support/相册小帮手/`），升级不会重建索引。
 
 [项目文章：用票根上的几个字，找回去年的照片](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#projects)
 
@@ -29,7 +29,7 @@
 |---|---|---|---|
 | **macOS** | [photo-index-macos-v0.6.5.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [zip 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.zip) | 183 MB / 178 MB | macOS 13+，Apple Silicon（M1 及以后） |
 | **Android** | [photo-index-android-arm64-v0.6.5.apk](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-android-arm64-v0.6.5.apk) | 215 MB | Android 8.0+，arm64 机型 |
-| **iOS** | [photo-index-ios-v0.6.5-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-ios-v0.6.5-unsigned.ipa) | 7.2 MB | iOS 15+，需自行签名 |
+| **iOS** | [photo-index-ios-v0.6.5-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-ios-v0.6.5-unsigned.ipa) | 7.8 MB | iOS 15+，需自行签名 |
 
 安装：
 
