@@ -6,6 +6,8 @@
 
 **简体中文** ｜ [English](#english)
 
+![人物页：156 位人物按人脸自动聚类，可命名、可隐藏截图](screenshots/caiyu-people.png)
+
 ---
 
 ## 中文
