@@ -12,12 +12,14 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
+import 'index_io.dart';
 import 'scanner.dart';
 
 class SimilarityEngine {
   /// 完整路径 → 64 位哈希
   final Map<String, int> hashes;
   final File storeFile;
+  late final _writer = IndexWriter(storeFile.path, encode: _encodeHashes);
   final String helperPath;
   /// 传给助手的参数：photocore 用子命令区分功能（hash/ocr/face）。
   final List<String> helperArgs;
@@ -33,25 +35,42 @@ class SimilarityEngine {
     final engine = SimilarityEngine(storeFile, helperPath: helperPath, helperArgs: helperArgs);
     try {
       if (await storeFile.exists()) {
-        final data = jsonDecode(await storeFile.readAsString());
-        if (data is Map && data['v'] == version && data['h'] is Map) {
-          (data['h'] as Map).forEach((k, v) {
-            final h = _parse64(v as String);
-            if (h != null) engine.hashes[k as String] = h;
-          });
-        }
+        final restored = await Isolate.run(() {
+          final data = jsonDecode(storeFile.readAsStringSync());
+          final result = <String, int>{};
+          if (data is Map && data['v'] == version && data['h'] is Map) {
+            (data['h'] as Map).forEach((path, value) {
+              final hash = _parse64(value as String);
+              if (hash != null) result[path as String] = hash;
+            });
+          }
+          return result;
+        });
+        engine.hashes.addAll(restored);
       }
     } catch (_) {}
     return engine;
   }
 
+  static Object _encodeHashes(Object data) {
+    final values = data as Map<String, int>;
+    return {'v': version, 'h': {for (final entry in values.entries) entry.key: _hex64(entry.value)}};
+  }
+
+  static String _hex64(int value) {
+    if (value >= 0) return value.toRadixString(16);
+    final high = (value >>> 32).toRadixString(16);
+    final low = (value & 0xffffffff).toRadixString(16).padLeft(8, '0');
+    return '$high$low';
+  }
+
   Future<void> save() async {
     try {
-      await storeFile.parent.create(recursive: true);
-      final out = {for (final e in hashes.entries) e.key: e.value.toUnsigned(64).toRadixString(16)};
-      await storeFile.writeAsString(jsonEncode({'v': version, 'h': out}));
+      await _writer.save(hashes);
     } catch (_) {}
   }
+
+  Future<void> flush() => _writer.flush().catchError((_) {});
 
   /// 丢弃已不存在文件的哈希。
   void retainOnly(Set<String> existingPaths) {
@@ -218,6 +237,7 @@ class SimilarityEngine {
   /// 16 进制 → 64 位整数（超过 63 位时按 64 位回绕，与助手输出一致）
   static int? _parse64(String hex) {
     if (hex.isEmpty) return null;
+    if (hex.startsWith('-')) return int.tryParse(hex, radix: 16);
     var v = 0;
     for (final c in hex.codeUnits) {
       final d = c >= 0x30 && c <= 0x39 ? c - 0x30 : (c | 0x20) - 0x61 + 10;
@@ -305,4 +325,3 @@ List<List<String>> _groupPaths(Map<String, int> hashes, int threshold) {
     ..sort((a, b) => b.length.compareTo(a.length));
   return result;
 }
-

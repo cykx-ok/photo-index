@@ -1,6 +1,7 @@
 /// 各个内容视图。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:io';
@@ -36,7 +37,7 @@ class ClusterAvatar extends StatelessWidget {
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Icon(Icons.person_outline, size: iconSize),
     );
-    if (!cluster.hasCover) {
+    if (cluster.cover == null) {
       return Image.file(File(fallbackPath), fit: BoxFit.cover, cacheWidth: size.round() * 2, errorBuilder: (_, _, _) => placeholder);
     }
     // 引擎封面是方图，直接等比铺满，不裁不糊
@@ -145,9 +146,10 @@ class Thumb extends StatelessWidget {
     final cached = AppState.thumbOf(item.fullPath);
     final fallback = _placeholderIcon(
         context, item.isVideo ? Icons.play_arrow_rounded : Icons.broken_image_outlined);
-    if (cached != null) return _RetryImage(path: cached, fallback: fallback);
-    if (item.isVideo) return fallback;
-    return _RetryImage(path: item.fullPath, fallback: fallback);
+    if (cached == null && item.isVideo) return fallback;
+    final path = cached ?? item.fullPath;
+    return _RetryImage(key: ValueKey(path), path: path, fallback: fallback,
+        original: cached != null && !item.isVideo ? item.fullPath : null);
   }
 
   Widget _durationBadge(int ms) => Container(
@@ -311,9 +313,10 @@ class ProgressCard extends StatelessWidget {
 /// 缩略图加载失败重试：窗口快速滚动时解码器会排队，偶发失败不该变成破图。
 class _RetryImage extends StatefulWidget {
   final String path;
+  final String? original;
   final Widget fallback;
 
-  const _RetryImage({required this.path, required this.fallback});
+  const _RetryImage({super.key, required this.path, required this.fallback, this.original});
 
   @override
   State<_RetryImage> createState() => _RetryImageState();
@@ -322,29 +325,38 @@ class _RetryImage extends StatefulWidget {
 class _RetryImageState extends State<_RetryImage> {
   int _tries = 0;
   bool _failed = false;
+  Timer? _retryTimer;
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
 
   void _retry() {
+    if (!mounted || _retryTimer?.isActive == true || _failed) return;
     if (_tries >= 2) {
       if (mounted) setState(() => _failed = true);
       return;
     }
     _tries++;
-    Future.delayed(Duration(milliseconds: 200 * _tries), () {
+    _retryTimer = Timer(Duration(milliseconds: 200 * _tries), () {
       if (mounted) setState(() {});
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) return widget.fallback;
+    if (_failed && widget.original == null) return widget.fallback;
     return Image.file(
-      File(widget.path),
+      File(_failed ? widget.original! : widget.path),
+      key: ValueKey(_tries),
       fit: BoxFit.cover,
       cacheWidth: 400,
       gaplessPlayback: true,
       errorBuilder: (_, _, _) {
         // 不在 build 里 setState，排到下一帧
-        WidgetsBinding.instance.addPostFrameCallback((_) => _retry());
+        if (!_failed) WidgetsBinding.instance.addPostFrameCallback((_) => _retry());
         return widget.fallback;
       },
     );
@@ -497,12 +509,14 @@ class DaysViewState extends State<DaysView> {
   int? _topIndex() {
     int? best;
     var bestDy = double.negativeInfinity;
+    final viewportTop = _viewportTop;
+    _dayKeys.removeWhere((_, key) => key.currentContext == null);
     for (final e in _dayKeys.entries) {
       final ctx = e.value.currentContext;
       if (ctx == null) continue;
       final box = ctx.findRenderObject();
       if (box is! RenderBox || !box.attached) continue;
-      final dy = box.localToGlobal(Offset.zero).dy - _viewportTop;
+      final dy = box.localToGlobal(Offset.zero).dy - viewportTop;
       if (dy <= 0.5 && dy > bestDy) {
         bestDy = dy;
         best = e.key;
@@ -581,7 +595,7 @@ class DaysViewState extends State<DaysView> {
           itemBuilder: (context, i) {
             final list = _groups[_keys[i]]!;
             final showAll = expanded.contains(_keys[i]);
-            final shown = showAll ? list : list.take(60).toList();
+            final shownCount = showAll ? list.length : math.min(60, list.length);
             _dayKeys.putIfAbsent(i, () => GlobalKey());
             return Column(
               key: _dayKeys[i],
@@ -601,9 +615,9 @@ class DaysViewState extends State<DaysView> {
                   padding: EdgeInsets.zero,
                   gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                       maxCrossAxisExtent: widget.thumbnailExtent, mainAxisSpacing: 6, crossAxisSpacing: 6),
-                  itemCount: shown.length,
+                  itemCount: shownCount,
                   itemBuilder: (context, j) {
-                    final f = shown[j];
+                    final f = list[j];
                     return Thumb(item: f, selected: f.fullPath == widget.selectedPath, onTap: () => widget.onSelect(f), onDoubleTap: () => widget.onOpen(f));
                   },
                 ),
@@ -871,10 +885,10 @@ class _PeopleViewState extends State<PeopleView> {
     final people = widget.state.clusters.where((c) => !hidden.contains(c.id)).where((c) => !hideShots || c.files.any(isRealPhoto)).toList();
     final photoCount = people.fold<int>(0, (s, c) => s + c.files.length);
     // 名字按出现顺序编号（人物 1、人物 2…），比“人物 1259”友好；用户起过的名字优先
-    String labelOf(FaceCluster c) {
+    String labelOf(FaceCluster c, [int? index]) {
       final custom = names[c.id];
       if (custom != null && custom.isNotEmpty) return custom;
-      final i = people.indexWhere((e) => e.id == c.id);
+      final i = index ?? people.indexWhere((e) => e.id == c.id);
       return '人物 ${i + 1}';
     }
     // 封面优先用引擎裁好的人头（正脸、居中、单人照加权），
@@ -950,7 +964,7 @@ class _PeopleViewState extends State<PeopleView> {
           itemCount: people.length,
           itemBuilder: (context, i) {
             final c = people[i];
-            final label = labelOf(c);
+            final label = labelOf(c, i);
             return Column(children: [
               Expanded(
                 child: GestureDetector(
@@ -1509,6 +1523,7 @@ class _BigPictureState extends State<BigPicture> {
   bool showCaption = true;
   late final List<MediaFile> _files;
   late int _index;
+  Timer? _prefetch;
 
   @override
   void initState() {
@@ -1516,6 +1531,26 @@ class _BigPictureState extends State<BigPicture> {
     final position = widget.files.indexWhere((file) => file.fullPath == widget.item.fullPath);
     _files = position < 0 ? [widget.item] : widget.files;
     _index = position < 0 ? 0 : position;
+    _schedulePreview(1);
+  }
+
+  void _schedulePreview(int direction) {
+    _prefetch?.cancel();
+    final next = _index + direction;
+    if (next < 0 || next >= _files.length || _files[next].isVideo) return;
+    final path = AppState.thumbOf(_files[next].fullPath);
+    if (path == null) return;
+    _prefetch = Timer(const Duration(milliseconds: 150), () {
+      final cache = PaintingBinding.instance.imageCache;
+      if (cache.currentSizeBytes + 2048 * 1024 > cache.maximumSizeBytes) return;
+      unawaited(precacheImage(FileImage(File(path)), context, onError: (_, _) {}));
+    });
+  }
+
+  @override
+  void dispose() {
+    _prefetch?.cancel();
+    super.dispose();
   }
 
   void _move(int offset) {
@@ -1525,6 +1560,7 @@ class _BigPictureState extends State<BigPicture> {
       _index = next;
       showCaption = true;
     });
+    _schedulePreview(offset);
   }
 
   Future<void> _openOriginal(MediaFile item) async {
@@ -1563,6 +1599,12 @@ class _BigPictureState extends State<BigPicture> {
             key: ValueKey(item.fullPath),
             maxScale: 6,
             child: Image.file(File(item.fullPath), fit: BoxFit.contain,
+              frameBuilder: (_, child, frame, synchronous) {
+                if (synchronous || frame != null) return child;
+                final path = AppState.thumbOf(item.fullPath);
+                if (path == null) return child;
+                return Image.file(File(path), fit: BoxFit.contain, errorBuilder: (_, _, _) => child);
+              },
               errorBuilder: (_, _, _) => _fallback(item)),
           ),
           if (showCaption && _index > 0)

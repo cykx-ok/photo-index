@@ -21,6 +21,38 @@ MediaFile video(String name) => MediaFile(
 void main() {
   final files = [video('Summer.mov'), video('Winter.mov')];
 
+  test('连续搜索、退格、切换范围和等量换库不复用过期结果', () {
+    final state = AppState(JobManager(File('/demo/jobs.json')))
+      ..files = files
+      ..ocr = {files.first.fullPath: '冬天', files.last.fullPath: '夏天'};
+    expect(state.byPath(files.first.fullPath), same(files.first));
+    state.query = '2025';
+    expect(state.visible, files);
+    state.query = '2025 sum';
+    expect(state.visible, [files.first]);
+    state.query = '2025 summerx';
+    expect(state.visible, isEmpty);
+    state.query = '2025';
+    expect(state.visible, files);
+    state.photoKind = 'image';
+    expect(state.visible, isEmpty);
+    state.photoKind = 'video';
+    expect(state.visible, files);
+    state.section = Section.text;
+    state.query = '夏';
+    expect(state.visible, [files.last]);
+    state.query = '夏天';
+    expect(state.visible, [files.last]);
+    state.section = Section.photos;
+    state.query = '';
+    expect(state.visible, files);
+    final replacement = [video('Spring.mov'), video('Autumn.mov')];
+    state.files = replacement;
+    expect(state.visible, replacement);
+    expect(state.byPath(files.first.fullPath), isNull);
+    expect(state.byPath(replacement.last.fullPath), same(replacement.last));
+  });
+
   test('关键词跨字段匹配，文字页不误匹配文件名', () {
     final state = AppState(JobManager(File('/demo/jobs.json')))
       ..files = files
@@ -63,6 +95,15 @@ void main() {
       ..byDay = false
       ..setupPrompt = false;
     await tester.pumpWidget(const PhotoIndexApp());
+    final background = jobs[JobKind.ocr];
+    background.begin();
+    await tester.pump();
+    final grid = tester.widget<PhotoGrid>(find.byType(PhotoGrid));
+    background.update(done: 100, total: 200);
+    await tester.pump();
+    expect(tester.widget<PhotoGrid>(find.byType(PhotoGrid)), same(grid));
+    background.finish(JobState.done);
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'missing');
     await tester.pump();
     await tester.tap(find.byTooltip('清除搜索'));

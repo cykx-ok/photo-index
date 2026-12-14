@@ -160,6 +160,7 @@ typedef ScanProgress = void Function(int done, int total);
 Future<ScanResult> scanDirectory(
   String rootPath, {
   Map<String, Map<String, dynamic>>? cache,
+  List<MediaFile>? previousFiles,
   ScanProgress? onProgress,
   void Function(String path)? onCurrent,
   bool Function()? shouldStop,
@@ -179,7 +180,7 @@ Future<ScanResult> scanDirectory(
     final suffix = _ext(entity.path);
     if (!_imageExts.contains(suffix) && !_videoExts.contains(suffix)) continue;
     mediaPaths.add(entity.path);
-    allNameSet.add(entity.uri.pathSegments.last.toLowerCase());
+    allNameSet.add(entity.path.substring(entity.path.lastIndexOf('/') + 1).toLowerCase());
   }
   final total = mediaPaths.length;
 
@@ -200,6 +201,21 @@ Future<ScanResult> scanDirectory(
     onProgress?.call((i + batch.length) ~/ 5, total);
   }
 
+  bool matches(Map<String, dynamic>? row, FileStat stat) => row != null &&
+      row['v'] == kScanCacheVersion && row['size'] == stat.size &&
+      row['mtime'] == stat.modified.millisecondsSinceEpoch;
+
+  if (previousFiles != null && cache != null && errors == 0 &&
+      previousFiles.length == total && cache.length == total && stats.length == total &&
+      !(shouldStop?.call() ?? false) && previousFiles.every((file) {
+        final stat = stats[file.fullPath];
+        return stat != null && matches(cache[file.fullPath], stat);
+      })) {
+    sw.stop();
+    onProgress?.call(total, total);
+    return ScanResult(files: previousFiles, elapsed: sw.elapsed, errors: 0, root: rootPath, cacheHits: total);
+  }
+
   // 命中缓存的直接复用，其余待解析
   final pending = <String>[];
   final newCache = <String, Map<String, dynamic>>{};
@@ -207,10 +223,7 @@ Future<ScanResult> scanDirectory(
     final s = stats[p];
     if (s == null) continue;
     final c = cache?[p];
-    if (c != null &&
-        c['v'] == kScanCacheVersion &&
-        c['size'] == s.size &&
-        c['mtime'] == s.modified.millisecondsSinceEpoch) {
+    if (c != null && matches(c, s)) {
       final item = MediaFile.fromJson(p, _relative(rootPath, p), p.substring(p.lastIndexOf('/') + 1), c);
       if (item != null) {
         files.add(item);

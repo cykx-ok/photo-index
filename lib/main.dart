@@ -118,13 +118,27 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     // 所以必须在这里自己监听，否则会一直停在启动时的那一帧。
     WidgetsBinding.instance.addObserver(this);
     appState.addListener(_rebuild);
-    jobs.addListener(_rebuild);
+    jobs.addListener(_onJobChange);
     if (appState.loaded) return;
     appState.load().then((_) {
       // 已有相似度结果：在后台把重复/连拍分组准备好
       if (appState.similarity.hashes.length > 1) appState.refreshDuplicates();
       _maybeShowSetup();
     });
+  }
+
+  final _jobStates = {for (final job in jobs.all) job.kind: job.state};
+
+  void _onJobChange() {
+    var transitioned = false;
+    for (final job in jobs.jobs.values) {
+      if (_jobStates[job.kind] == job.state) continue;
+      _jobStates[job.kind] = job.state;
+      transitioned = true;
+    }
+    if (transitioned || const {Section.tasks, Section.settings, Section.export, Section.similar}.contains(appState.section)) {
+      _rebuild();
+    }
   }
 
   void _rebuild() {
@@ -182,7 +196,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(appState.shutdownWorkers());
     appState.removeListener(_rebuild);
-    jobs.removeListener(_rebuild);
+    jobs.removeListener(_onJobChange);
     _debounce?.cancel();
     _searchFocus.dispose();
     _currentDay.dispose();
@@ -281,7 +295,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
   }
 
   Widget _body() {
-    final visible = appState.visible;
+    final visible = appState.section == Section.photos ? appState.visible : const <MediaFile>[];
     final onSelect = (MediaFile f) => appState.select(f.fullPath);
     return switch (appState.section) {
       Section.photos => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

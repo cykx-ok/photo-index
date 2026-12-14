@@ -4,9 +4,11 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'index_io.dart';
 import 'jobs.dart';
 import 'motion_lab.dart';
 import 'scanner.dart';
@@ -91,7 +93,6 @@ class FaceCluster {
   final String? cover;
   FaceCluster(this.id, this.count, this.files, {this.cover});
 
-  bool get hasCover => cover != null && File(cover!).existsSync();
 }
 
 /// 一项占用空间：缓存/索引（可以清理）或照片原件（不清理）。
@@ -123,17 +124,29 @@ class AppState extends ChangeNotifier {
   final JobManager jobs;
 
   /// 扫描缓存：完整路径 → 元数据
-  final Map<String, Map<String, dynamic>> _cache = {};
-  late final SimilarityEngine similarity;
+  Map<String, Map<String, dynamic>> _cache = {};
+  bool _scanSaved = false;
+  final _writers = <String, IndexWriter>{};
+  late SimilarityEngine similarity;
   Map<String, String> ocr = {};
   List<FaceCluster> clusters = [];
+  int _clusterRequest = 0;
 
   /// 重复/连拍分组（相似度算完后在后台生成）
   List<List<MediaFile>> _duplicateGroups = [];
   bool duplicatesReady = false;
 
   String root = '';
-  List<MediaFile> files = [];
+  List<MediaFile> _files = [];
+  Map<String, MediaFile>? _filesByPath;
+  List<MediaFile> get files => _files;
+  set files(List<MediaFile> value) {
+    _files = value;
+    _clusterRequest++;
+    _filesByPath = null;
+    _autoThumbKicked = false;
+    _bumpData();
+  }
   int scanErrors = 0;
   bool loadedFromCache = false;
 
@@ -165,6 +178,10 @@ class AppState extends ChangeNotifier {
       if (job.isRunning) job.finish(JobState.paused, note: '应用已退出，下次从这里继续');
     }
     await jobs.save();
+    await Future.wait([
+      similarity.flush(),
+      for (final writer in _writers.values) writer.flush().catchError((_) {}),
+    ]);
   }
 
   /// 进程是否还活着（用于退出时确认引擎真的走了）
@@ -287,7 +304,8 @@ class AppState extends ChangeNotifier {
   /// 启动时恢复：设置、索引、相似度、文字识别、人脸结果。
   Future<void> load() async {
     _instance = this;
-    _loadVideoMeta();
+    final thumbnails = _loadThumbnailIndex(thumbDir);
+    final videoMeta = _loadVideoMeta();
     _loadCloudQueue();
     await _killOrphanHelpers();
     try {
@@ -327,27 +345,19 @@ class AppState extends ChangeNotifier {
         _settingsOcrCount = j['ocrCount'] as int? ?? 0;
       }
       EnginePaths.threads = parallelism;
+      final hashes = SimilarityEngine.load(File(_p('hashes.json')), helperPath: EnginePaths.core, helperArgs: const ['hash']);
       final cacheFile = File(_p('scan-cache.json'));
       if (root.isNotEmpty && cacheFile.existsSync()) {
-        final data = jsonDecode(await cacheFile.readAsString()) as Map<String, dynamic>;
-        data.forEach((k, v) {
-          if (v is Map<String, dynamic>) _cache[k] = v;
-        });
-        for (final e in _cache.entries) {
-          final path = e.key;
-          final name = path.substring(path.lastIndexOf('/') + 1);
-          final item = MediaFile.fromJson(path, _relPath(path), name, e.value);
-          if (item != null) files.add(item);
-        }
-        _sortFiles();
+        final restored = await _restoreLibrary(cacheFile.path, root);
+        _cache = restored.$1;
+        files = restored.$2;
+        _scanSaved = true;
         loadedFromCache = files.isNotEmpty;
       }
-      similarity.hashes
-        ..clear()
-        ..addAll((await SimilarityEngine.load(File(_p('hashes.json')), helperPath: EnginePaths.core, helperArgs: const ['hash'])).hashes);
+      similarity = await hashes;
       // 文字识别结果 4.5MB，解析要 40ms 且只在“图中文字”和搜索图片内文字时
       // 才用得上：启动时只取上次记下的条数，正表进那两个地方再读。
-      ocrCount = _settingsOcrCount;
+      ocrCount = ocrLoaded ? ocr.length : _settingsOcrCount;
       await _loadClusters();
       if (!EnginePaths.faceAvailable) {
         jobs.markUnavailable(JobKind.face, '这台电脑上没有找到人脸分析引擎');
@@ -358,6 +368,8 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       lastScanMessage = '读取上次的结果时出错了：$e';
     }
+    _thumbnailNames = await thumbnails;
+    await videoMeta;
     loaded = true;
     _startUsageSampler();
     unawaited(refreshCloudBackup());
@@ -373,6 +385,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setRoot(String path) async {
+    _scanSaved = false;
     if (root != path) {
       section = Section.photos;
       photoKind = 'all';
@@ -392,14 +405,23 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  String _relPath(String path) {
-    if (root.isNotEmpty && path.startsWith('$root/')) {
-      return path.substring(root.length + 1);
+  static Future<(Map<String, Map<String, dynamic>>, List<MediaFile>)> _restoreLibrary(String file, String root) => Isolate.run(() {
+    final data = jsonDecode(File(file).readAsStringSync()) as Map<String, dynamic>;
+    final cache = <String, Map<String, dynamic>>{};
+    final restored = <MediaFile>[];
+    for (final entry in data.entries) {
+      final path = entry.key;
+      final row = entry.value;
+      if (row is! Map<String, dynamic>) continue;
+      cache[path] = row;
+      final name = path.substring(path.lastIndexOf('/') + 1);
+      final relative = path.startsWith('$root/') ? path.substring(root.length + 1) : path;
+      final item = MediaFile.fromJson(path, relative, name, row);
+      if (item != null) restored.add(item);
     }
-    return path;
-  }
-
-  void _sortFiles() => files.sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
+    restored.sort((first, second) => second.effectiveDate.compareTo(first.effectiveDate));
+    return (cache, restored);
+  });
 
   void goTo(Section s) {
     section = s;
@@ -488,7 +510,10 @@ class AppState extends ChangeNotifier {
 
   void setAutoThumbs(bool v) {
     autoThumbs = v;
-    if (v) _autoThumbKicked = false;
+    if (v) {
+      _autoThumbKicked = false;
+      _maybeAutoThumbs();
+    }
     _saveSettings();
     notifyListeners();
   }
@@ -496,7 +521,7 @@ class AppState extends ChangeNotifier {
   /// 默认自动补缩略图：只在“扫描已完成、其它任务都没有在跑”的时候启动，
   /// 这样不会和相似度 / 文字识别 / 人脸抢 CPU，也不会自己打断自己。
   void _maybeAutoThumbs() {
-    if (!autoThumbs || _autoThumbKicked) return;
+    if (!loaded || !autoThumbs || _autoThumbKicked) return;
     if (files.isEmpty) return;
     // 只要扫描没在跑就行。重启后 scan 是 idle 而不是 done，以前这里直接返回，
     // 结果是"自动补缩略图"只有刚扫完那一瞬间有效，二次启动永远不会触发。
@@ -506,15 +531,28 @@ class AppState extends ChangeNotifier {
     if (t.isBusy || t.state == JobState.unavailable) return;
     // 状态是 done 也不代表真齐了：视频以前压根不生成缩略图，任务却照样记 done。
     // 这里实地看一眼还有没有缺的（有缺的会立刻命中，几乎不花时间）。
-    if (!files.any((f) => !thumbExists(f.fullPath))) return;
     _autoThumbKicked = true;
-    Future.delayed(const Duration(seconds: 2), () {
-      if (!autoThumbs) return;
+    final library = files;
+    Future.delayed(const Duration(seconds: 2), () async {
+      if (!autoThumbs || !identical(library, files)) return;
       if (jobs.anyRunning) {
         _autoThumbKicked = false; // 有别的任务插进来了，等它跑完再来
         return;
       }
-      jobs.start(JobKind.thumbs);
+      for (var index = 0; index < library.length; index++) {
+        if (index % 512 == 0) {
+          await Future<void>.delayed(Duration.zero);
+          if (!autoThumbs || !identical(library, files)) return;
+          if (jobs.anyRunning || t.isBusy) {
+            _autoThumbKicked = false;
+            return;
+          }
+        }
+        if (!thumbExists(library[index].fullPath)) {
+          await jobs.start(JobKind.thumbs);
+          return;
+        }
+      }
     });
   }
 
@@ -581,16 +619,16 @@ class AppState extends ChangeNotifier {
   }
 
   MediaFile? byPath(String path) {
-    for (final f in files) {
-      if (f.fullPath == path) return f;
-    }
-    return null;
+    final index = _filesByPath ??= {for (final file in files) file.fullPath: file};
+    return index[path];
   }
 
   /// 筛选结果缓存：一次构建会请求 `visible` 好几遍（侧栏计数、顶栏张数、
   /// 网格），1.8 万张每次都重新过滤一遍太浪费，按键时就会掉帧。
   List<MediaFile>? _visCache;
-  String _visKey = '';
+  (Section, String, bool)? _visScope;
+  String _visQuery = '';
+  static final _termSeparator = RegExp(r'\s+');
   int _dataVersion = 0;
 
   /// 索引数据变了（扫描补进新照片、文字识别结果落盘）就作废缓存。
@@ -601,13 +639,13 @@ class AppState extends ChangeNotifier {
 
   /// 当前分区、筛选和搜索之后的照片。
   List<MediaFile> get visible {
-    final key = '$query|${section.name}|$photoKind|$searchInImageText|${files.length}|$_dataVersion';
-    final cached = _visCache;
-    if (cached != null && _visKey == key) return cached;
-    final terms = query.trim().toLowerCase().split(RegExp(r'\s+')).toSet();
-    Iterable<MediaFile> base = switch (section) {
-      Section.people => const [],
-      Section.similar => const [],
+    final scope = (section, photoKind, searchInImageText);
+    final normalized = query.trim().toLowerCase();
+    final cached = _visScope == scope ? _visCache : null;
+    if (cached != null && normalized == _visQuery) return cached;
+    final narrow = cached != null && normalized.startsWith(_visQuery);
+    final base = narrow ? cached : switch (section) {
+      Section.people || Section.similar => const <MediaFile>[],
       Section.text => files.where((f) => (ocr[f.fullPath] ?? '').isNotEmpty),
       Section.photos => switch (photoKind) {
           'video' => files.where((f) => f.isVideo),
@@ -617,7 +655,8 @@ class AppState extends ChangeNotifier {
         },
       _ => files,
     };
-    final result = query.trim().isEmpty
+    final terms = normalized.split(_termSeparator).toSet();
+    final result = normalized.isEmpty
         ? base.toList()
         : base.where((f) {
             String? recognized;
@@ -629,7 +668,8 @@ class AppState extends ChangeNotifier {
             }
             return true;
           }).toList();
-    _visKey = key;
+    _visScope = scope;
+    _visQuery = normalized;
     _visCache = result;
     return result;
   }
@@ -651,23 +691,26 @@ class AppState extends ChangeNotifier {
     final result = await scanDirectory(
       root,
       cache: _cache,
+      previousFiles: _scanSaved ? files : null,
       onProgress: (done, total) => job.update(done: done, total: total),
       onCurrent: (path) => job.setCurrent(path),
       shouldStop: () => job.shouldStop,
     );
-    files = result.files;
-    _bumpData();
+    final unchanged = identical(files, result.files);
+    if (!unchanged) {
+      files = result.files;
+      selectedPath = null;
+      similarity.retainOnly(_cache.keys.toSet());
+    }
     job.setCurrent(null);
     scanErrors = result.errors;
-    _sortFiles();
-    selectedPath = null;
-    similarity.retainOnly(files.map((f) => f.fullPath).toSet());
     if (result.stopped) {
+      _scanSaved = false;
       job.finish(JobState.paused);
       notifyListeners();
       return;
     }
-    await _writeJson(_p('scan-cache.json'), _cache);
+    if (!unchanged) _scanSaved = await _writeJson(_p('scan-cache.json'), _cache);
     final changed = result.refreshed;
     lastScanMessage = changed == 0
         ? '没有发现新增或变动的照片'
@@ -781,10 +824,9 @@ class AppState extends ChangeNotifier {
       return;
     }
     final groups = await similarity.duplicateGroupPaths(images);
-    final byPath = {for (final f in files) f.fullPath: f};
     _duplicateGroups = [
       for (final g in groups)
-        _sortNewestFirst([for (final p in g) if (byPath[p] case final f?) f])
+        _sortNewestFirst([for (final p in g) if (byPath(p) case final f?) f])
     ];
     duplicatesReady = true;
     notifyListeners();
@@ -811,6 +853,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    await ensureOcr();
     final candidates = ocrCandidates.where((f) => !ocr.containsKey(f.fullPath)).toList();
     if (candidates.isEmpty) {
       job.update(done: ocr.length, total: ocr.length);
@@ -834,11 +877,16 @@ class AppState extends ChangeNotifier {
         if (chunk.isEmpty) continue;
         futures.add(_ocrWorker(chunk, job: job, fast: fast, shouldStop: () => job.shouldStop, onLine: (path, text) {
           ocr[path] = text;
+          if (_visScope?.$1 == Section.text || (_visScope?.$3 == true && _visQuery.isNotEmpty)) {
+            _visCache = null;
+          }
           processed++;
           if (processed % 5 == 0) job.setCurrent(path);
           if (processed % 12 == 0 && text.isNotEmpty) job.addRecent(text.length > 40 ? '${text.substring(0, 40)}…' : text);
           if (processed % 20 == 0) job.update(done: processed);
-          if (processed % 200 == 0) notifyListeners();
+          if (processed % 200 == 0 && (section == Section.text || searchInImageText || selectedPath != null)) {
+            notifyListeners();
+          }
           if (processed - savedAt >= 500) {
             savedAt = processed;
             unawaited(_writeJson(_p('ocr.json'), ocr));
@@ -949,7 +997,19 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
 
     // 视频也一起缓存：抽的是靠前画面，网格里就有真实预览，而不是一个播放图标。
-    final pending = files.where((f) => !thumbExists(f.fullPath)).toList();
+    final pending = <MediaFile>[];
+    final library = files;
+    for (var index = 0; index < library.length; index++) {
+      if (index % 512 == 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (job.shouldStop || !identical(library, files)) {
+          job.finish(JobState.paused);
+          return;
+        }
+      }
+      final file = library[index];
+      if (!thumbExists(file.fullPath)) pending.add(file);
+    }
     job.update(done: files.length - pending.length, total: files.length);
     if (pending.isEmpty) {
       job.finish(JobState.done, note: '缩略图缓存已是最新');
@@ -992,6 +1052,10 @@ class AppState extends ChangeNotifier {
           done++;
           // 视频那几行多一列时长（毫秒），顺手记下来给网格显示 0:12。
           final tab = line.indexOf('\t');
+          if (tab >= 0 && line.startsWith('1', tab + 1)) {
+            final output = line.substring(0, tab);
+            _thumbnailNames.add(output.substring(output.lastIndexOf('/') + 1));
+          }
           if (tab >= 0 && line.indexOf('\t', tab + 1) > tab) {
             final parts = line.split('\t');
             final ms = int.tryParse(parts.last.trim());
@@ -1053,13 +1117,15 @@ class AppState extends ChangeNotifier {
   /// 后台只数一遍“有多少张照片识别出过文字”，给侧栏徽标用。
   /// 设置里没记过（老版本升级上来）时才跑，数完就把结果写进设置，下次不再扫。
   Future<void> _countOcrLazy() async {
+    if (ocrLoaded || _ocrLoading != null) return;
     try {
       final f = File(_p('ocr.json'));
       if (!f.existsSync()) return;
-      final j = jsonDecode(await f.readAsString());
-      if (j is! Map) return;
-      final n = j.values.where((v) => v is String && v.isNotEmpty).length;
-      if (n <= 0) return;
+      final n = await Isolate.run(() {
+        final index = jsonDecode(f.readAsStringSync()) as Map;
+        return index.values.where((value) => value is String && value.isNotEmpty).length;
+      });
+      if (n <= 0 || ocrLoaded || _ocrLoading != null) return;
       ocrCount = n;
       _settingsOcrCount = n;
       _saveSettings();
@@ -1075,7 +1141,7 @@ class AppState extends ChangeNotifier {
       try {
         final f = File(_p('ocr.json'));
         if (f.existsSync()) {
-          final data = jsonDecode(await f.readAsString());
+          final data = await readIndex(f.path);
           if (data is Map) {
             ocr.clear();
             data.forEach((k, v) {
@@ -1329,23 +1395,24 @@ class AppState extends ChangeNotifier {
   // ---------- 人脸 ----------
 
   Future<void> _loadClusters() async {
+    final request = ++_clusterRequest;
     final file = File(_p('faces.json'));
     if (!file.existsSync()) {
       clusters = [];
       return;
     }
     try {
-      final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      final existing = files.map((f) => f.fullPath).toSet();
+      final data = await readIndex(file.path) as Map<String, dynamic>;
+      if (request != _clusterRequest) return;
       clusters = [
         for (final c in data['clusters'] as List)
-          if ((c['files'] as List).where((p) => existing.contains(p)).isNotEmpty)
+          if ((c['files'] as List).any((path) => byPath(path as String) != null))
             FaceCluster(c['id'] as int, c['count'] as int,
                 (c['files'] as List).map((e) => e as String).toList(),
                 cover: c['cover'] as String?),
       ];
     } catch (_) {
-      clusters = [];
+      if (request == _clusterRequest) clusters = [];
     }
   }
 
@@ -1384,8 +1451,9 @@ class AppState extends ChangeNotifier {
       } else if (line.startsWith('PARTIAL ')) {
         final parts = line.split(' ');
         job.addRecent('已找到 ${parts[1]} 位人物');
-        unawaited(_loadClusters());
-        notifyListeners();
+        unawaited(_loadClusters().then((_) {
+          if (section == Section.people) notifyListeners();
+        }));
       } else if (line.startsWith('STOPPED')) {
         // 引擎收到暂停信号：这是中途停下，不是跑完
         stopped = true;
@@ -1608,6 +1676,21 @@ class AppState extends ChangeNotifier {
   // ---------- 缩略图缓存 ----------
 
   static String get thumbDir => '${EnginePaths.supportDir}/thumbs';
+  static Set<String> _thumbnailNames = {};
+
+  static Future<Set<String>> _loadThumbnailIndex(String path) => Isolate.run(() {
+    final names = <String>{};
+    try {
+      for (final entry in Directory(path).listSync(followLinks: false)) {
+        if (entry is File && entry.path.endsWith('.jpg')) {
+          names.add(entry.path.substring(entry.path.lastIndexOf('/') + 1));
+        }
+      }
+    } on FileSystemException {
+      return names;
+    }
+    return names;
+  });
 
   // ---------- 视频时长 ----------
 
@@ -1617,11 +1700,11 @@ class AppState extends ChangeNotifier {
   /// key = 视频完整路径，value = 毫秒
   final Map<String, int> videoDurations = {};
 
-  void _loadVideoMeta() {
+  Future<void> _loadVideoMeta() async {
     try {
       final f = File(videoMetaPath);
       if (!f.existsSync()) return;
-      final m = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+      final m = await readIndex(f.path) as Map<String, dynamic>;
       videoDurations
         ..clear()
         ..addAll(m.map((k, v) => MapEntry(k, (v as num).toInt())));
@@ -1630,11 +1713,7 @@ class AppState extends ChangeNotifier {
 
   void _saveVideoMeta() {
     if (videoDurations.isEmpty) return;
-    try {
-      final tmp = File('${videoMetaPath}.tmp');
-      tmp.writeAsStringSync(jsonEncode(videoDurations));
-      tmp.renameSync(videoMetaPath);
-    } catch (_) {}
+    unawaited(_writeJson(videoMetaPath, videoDurations));
   }
 
   /// 视频时长（毫秒），未知返回 null。
@@ -1656,11 +1735,11 @@ class AppState extends ChangeNotifier {
 
   /// 某张照片的缓存缩略图路径（不存在就返回 null）
   static String? thumbOf(String fullPath) {
-    final p = thumbPathOf(fullPath);
-    return File(p).existsSync() ? p : null;
+    final name = '${thumbName(fullPath)}.jpg';
+    return _thumbnailNames.contains(name) ? '$thumbDir/$name' : null;
   }
 
-  static bool thumbExists(String fullPath) => File(thumbPathOf(fullPath)).existsSync();
+  static bool thumbExists(String fullPath) => _thumbnailNames.contains('${thumbName(fullPath)}.jpg');
 
   /// 照片原件合计大小（不含索引/缓存）
   int get totalPhotoBytes => files.fold<int>(0, (s, f) => s + f.size);
@@ -1854,6 +1933,7 @@ class AppState extends ChangeNotifier {
     switch (key) {
       case 'index':
         await delFile('$dir/scan-cache.json');
+        _scanSaved = false;
         indexCreatedAt = null;
         loadedFromCache = false;
         lastScanMessage = null;
@@ -1869,11 +1949,13 @@ class AppState extends ChangeNotifier {
         await delFile('$dir/ocr.json');
         await delFile('$dir/ocr.backup.json');
         ocr.clear();
+        _visCache = null;
         ocrCount = 0;
         jobs.reset(JobKind.ocr);
         break;
       case 'thumbs':
         await delDir(thumbDir);
+        _thumbnailNames.clear();
         break;
       case 'covers':
         await delDir('$dir/face_covers');
@@ -1883,6 +1965,7 @@ class AppState extends ChangeNotifier {
         exportDir = null;
         break;
       case 'faces':
+        _clusterRequest++;
         await delFile('$dir/faces.json');
         await delFile('$dir/people.json');
         await delDir('$dir/face_covers');
@@ -1924,6 +2007,7 @@ class AppState extends ChangeNotifier {
         } catch (_) {}
       }
     }
+    _thumbnailNames.clear();
     files = [];
     _cache.clear();
     similarity.hashes.clear();
@@ -1985,6 +2069,7 @@ class AppState extends ChangeNotifier {
     }
 
     // 内存状态全部清掉
+    _thumbnailNames.clear();
     root = '';
     files = [];
     _cache.clear();
@@ -2059,9 +2144,12 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _writeJson(String path, Object data) async {
+  Future<bool> _writeJson(String path, Object data) async {
     try {
-      await File(path).writeAsString(jsonEncode(data));
-    } catch (_) {}
+      await _writers.putIfAbsent(path, () => IndexWriter(path)).save(data);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
   }
 }
