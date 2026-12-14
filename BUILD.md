@@ -99,7 +99,7 @@ flutter build apk --release -t lib/main_mobile.dart --split-per-abi
 adb install -r -d build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 ```
 
-**注意版本号**：`split-per-abi` 时 Flutter 会把版本号算成 `1000 × ABI序号 + pubspec 的 versionCode`，所以 0.6.5+11 的 arm64 包是 `2011`。覆盖安装低版本要带 `-d`（允许降级）。
+**注意版本号**：`split-per-abi` 时 Flutter 会把版本号算成 `1000 × ABI序号 + pubspec 的 versionCode`，所以 0.6.6+12 的 arm64 包是 `2012`、armeabi-v7a 是 `1012`、x86_64 是 `4012`。覆盖安装低版本要带 `-d`（允许降级）。
 
 签名：release 直接用 debug 签名（`signingConfig = debug`），自用够，不能上架。要自己的签名就在 `android/app/build.gradle.kts` 里换成自己的 keystore。
 

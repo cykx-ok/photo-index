@@ -21,24 +21,24 @@
 
 ![菜鱼桌面版：按天浏览、平铺、按文件名搜索山野、打开大图、切换白天主题](screenshots/demo.gif)
 
-> **v0.6.5 三端安装包已于 2026-12-14 重新打包**：macOS / Android / iOS 下载到的都是新版「菜鱼照片小助手」，深海 / 白天双主题、新的导航与搜索、预览翻页快捷键。沿用原索引目录（`~/Library/Application Support/相册小帮手/`），升级不会重建索引。
+> **v0.6.6 于 2026-12-14 发布**：三端重新编译，版本统一到 0.6.6（build 12），Android 补齐 armeabi-v7a / arm64-v8a / x86_64 三个 ABI。深海 / 白天双主题、侧栏导航与搜索、预览翻页快捷键。沿用原索引目录（`~/Library/Application Support/相册小帮手/`），升级不会重建索引。
 
 [项目文章：用票根上的几个字，找回去年的照片](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#projects)
 
 ### 下载
 
-**v0.6.5** · 2026-12-10 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases)
+**v0.6.6** · 2026-12-14 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases)
 
 | 平台 | 下载 | 大小 | 系统要求 |
 |---|---|---|---|
-| **macOS** | [photo-index-macos-v0.6.5.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [zip 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.zip) | 183 MB / 178 MB | macOS 13+，Apple Silicon（M1 及以后） |
-| **Android** | [photo-index-android-arm64-v0.6.5.apk](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-android-arm64-v0.6.5.apk) | 215 MB | Android 8.0+，arm64 机型 |
-| **iOS** | [photo-index-ios-v0.6.5-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-ios-v0.6.5-unsigned.ipa) | 7.8 MB | iOS 15+，需自行签名 |
+| **macOS** | [photo-index-macos-v0.6.6.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-macos-v0.6.6.dmg) · [zip 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-macos-v0.6.6.zip) | 182 MB / 178 MB | macOS 13+，Apple Silicon（M1 及以后） |
+| **Android** | [arm64-v8a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-android-arm64-v0.6.6.apk) · [armeabi-v7a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-android-armeabi-v7a-v0.6.6.apk) · [x86_64](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-android-x86_64-v0.6.6.apk) | 215 / 204 / 220 MB | Android 8.0+；不确定选 arm64-v8a |
+| **iOS** | [photo-index-ios-v0.6.6-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-ios-v0.6.6-unsigned.ipa) | 7.8 MB | iOS 15+，需自行签名 |
 
 安装：
 
 1. **macOS** —— 打开 dmg，把「菜鱼照片小助手」拖进「应用程序」。第一次启动被系统拦下时，在应用图标上**右键 → 打开**，之后正常双击即可。
-2. **Android** —— 打开 APK，按系统提示确认安装。
+2. **Android** —— 按机型架构选 APK（不确定就选 arm64-v8a），打开后按系统提示确认安装；换过架构要先卸载旧版。
 3. **iOS** —— IPA 需自行签名，也可以按 [BUILD.md](BUILD.md) 编译。
 
 ### 昼夜预览
@@ -179,24 +179,24 @@ Face and text recognition run entirely on-device. No account, no upload of your 
 
 ![Caiyu desktop: browse by day, tile view, search "山野" by filename, open the viewer, switch to the daylight theme](screenshots/demo.gif)
 
-> **All three v0.6.5 installers were rebuilt on 2026-12-14.** The macOS, Android and iOS downloads are the new *Caiyu Photo Index* (菜鱼照片小助手): Deep Sea and Daylight themes, the new sidebar navigation and search, and arrow-key paging in the viewer. The index directory (`~/Library/Application Support/相册小帮手/`) is unchanged, so upgrading does not trigger a rescan.
+> **v0.6.6 released 2026-12-14.** All three platforms were rebuilt and moved to version 0.6.6 (build 12); Android now ships armeabi-v7a, arm64-v8a and x86_64. Deep Sea and Daylight themes, the sidebar navigation and search, and arrow-key paging in the viewer. The index directory (`~/Library/Application Support/相册小帮手/`) is unchanged, so upgrading does not trigger a rescan.
 
 [Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#projects)
 
 ### Download
 
-**v0.6.5** · 2026-12-10 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases)
+**v0.6.6** · 2026-12-14 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases)
 
 | Platform | Download | Size | Requirements |
 |---|---|---|---|
-| **macOS** | [photo-index-macos-v0.6.5.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.dmg) · [zip fallback](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-macos-v0.6.5.zip) | 183 MB / 178 MB | macOS 13+, Apple Silicon (M1 or later) |
-| **Android** | [photo-index-android-arm64-v0.6.5.apk](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-android-arm64-v0.6.5.apk) | 215 MB | Android 8.0+, arm64 devices |
-| **iOS** | [photo-index-ios-v0.6.5-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.5/photo-index-ios-v0.6.5-unsigned.ipa) | 7.8 MB | iOS 15+, sign it yourself |
+| **macOS** | [photo-index-macos-v0.6.6.dmg](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-macos-v0.6.6.dmg) · [zip fallback](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-macos-v0.6.6.zip) | 182 MB / 178 MB | macOS 13+, Apple Silicon (M1 or later) |
+| **Android** | [arm64-v8a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-android-arm64-v0.6.6.apk) · [armeabi-v7a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-android-armeabi-v7a-v0.6.6.apk) · [x86_64](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-android-x86_64-v0.6.6.apk) | 215 / 204 / 220 MB | Android 8.0+; pick arm64-v8a if unsure |
+| **iOS** | [photo-index-ios-v0.6.6-unsigned.ipa](https://github.com/cykx-ok/photo-index/releases/download/v0.6.6/photo-index-ios-v0.6.6-unsigned.ipa) | 7.8 MB | iOS 15+, sign it yourself |
 
 Installing:
 
 1. **macOS** — open the dmg and drag 「菜鱼照片小助手」 into Applications. If macOS blocks the first launch, right-click the icon → Open; afterwards a normal double-click works.
-2. **Android** — open the APK and confirm the system prompt.
+2. **Android** — pick the APK that matches your CPU (arm64-v8a if unsure) and confirm the system prompt; uninstall first if you are switching ABI.
 3. **iOS** — the IPA is unsigned. Sign it yourself, or build from source with [BUILD.md](BUILD.md).
 
 ### Themes
