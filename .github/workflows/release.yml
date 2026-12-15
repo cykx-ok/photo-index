@@ -1,0 +1,136 @@
+name: Build and publish release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Android APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: flutter pub get --enforce-lockfile
+      - name: Fetch on-device face models
+        run: |
+          curl -fL --retry 3 -o /tmp/buffalo_l.zip https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip
+          mkdir -p /tmp/buffalo_l
+          unzip -q /tmp/buffalo_l.zip -d /tmp/buffalo_l
+          find /tmp/buffalo_l -name w600k_r50.onnx -exec cp {} android/app/src/main/assets/models/w600k_r50.onnx \; -quit
+          test -s android/app/src/main/assets/models/yunet.onnx
+          test -s android/app/src/main/assets/models/w600k_r50.onnx
+      - name: Run Flutter regression suite
+        run: |
+          mkdir -p "$RUNNER_TEMP/photo-index-tests"
+          PHOTO_HOME="$RUNNER_TEMP/photo-index-tests" flutter test --no-pub
+      - name: Build and test APKs
+        run: |
+          flutter build apk --release -t lib/main_mobile.dart --split-per-abi
+          (cd android && ./gradlew --no-daemon testReleaseUnitTest)
+      - name: Stage release files
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/photo-index-android-arm64-${GITHUB_REF_NAME}.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/photo-index-android-armeabi-v7a-${GITHUB_REF_NAME}.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "dist/photo-index-android-x86_64-${GITHUB_REF_NAME}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: dist/*
+          retention-days: 1
+
+  macos:
+    name: macOS DMG and ZIP
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - run: flutter pub get --enforce-lockfile
+      - name: Fetch models and ONNX Runtime
+        run: ./scripts/fetch-models.sh
+      - name: Compile native engine
+        run: |
+          cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build --parallel 2
+      - name: Build app and installers
+        run: |
+          flutter build macos --no-pub --release -t lib/main.dart
+          APP=build/macos/Build/Products/Release/photo_index_app.app
+          ./tool/pack_core.sh "$APP"
+          codesign --force --deep -s - "$APP"
+          mkdir -p dist /tmp/photo-index-dmg
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/photo-index-macos-${GITHUB_REF_NAME}.zip"
+          cp -R "$APP" /tmp/photo-index-dmg/
+          ln -s /Applications /tmp/photo-index-dmg/Applications
+          hdiutil create -volname "菜鱼照片小助手" -srcfolder /tmp/photo-index-dmg -ov -format UDZO "dist/photo-index-macos-${GITHUB_REF_NAME}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: dist/*
+          retention-days: 1
+
+  ios:
+    name: Unsigned iOS IPA
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - run: flutter pub get --enforce-lockfile
+      - name: Build unsigned IPA
+        run: |
+          flutter build ios --no-pub --release --no-codesign -t lib/main_mobile.dart
+          mkdir -p Payload dist
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          (cd Payload/.. && zip -qry "$GITHUB_WORKSPACE/dist/photo-index-ios-${GITHUB_REF_NAME}-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-release
+          path: dist/*
+          retention-days: 1
+
+  publish:
+    name: Publish GitHub release
+    needs: [android, macos, ios]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-release'
+          path: dist
+          merge-multiple: true
+      - name: Publish installers and source link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "菜鱼照片小助手 $GITHUB_REF_NAME" \
+            --notes-file docs/release-notes.md

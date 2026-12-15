@@ -3,11 +3,12 @@
 # 并改成包内相对路径，保证换台机器、换目录都能跑。
 set -e
 APP="$1"
-SRC="$HOME/Projects/PhotoCore"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="${PHOTOCORE_ROOT:-$ROOT/engine}"
 DEST="$APP/Contents/Resources/core"
 
 if [[ ! -x "$SRC/build/photocore" ]]; then
-  echo "找不到 $SRC/build/photocore，先编译 PhotoCore"; exit 1
+  echo "找不到 $SRC/build/photocore，先编译 $SRC"; exit 1
 fi
 
 rm -rf "$DEST"
