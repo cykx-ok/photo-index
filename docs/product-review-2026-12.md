@@ -12,6 +12,7 @@
 | [digiKam 9.2.0，11 月 29 日](https://www.digikam.org/news/2026-11-29-9.2.0_release_announcement/) | 日期、指纹和相似项整理涉及后台计算、失效文件与多种路径。 | 文件名推断日期仍可用于时间轴，但不能伪装成 EXIF。重启恢复和实时扫描共用同一排序规则。自然语言项目不当作默认部署的成熟能力。 |
 | [Lightroom Classic 功能更新](https://helpx.adobe.com/lightroom-classic/help/whats-new.html) | 辅助选片、面部质量与自动堆叠减少人工比较量。 | 人脸相似不是质量分，质量分也不等于值得删除。优先保证人物组中的文件存在于当前索引且计数准确；不做自动删图。 |
 | [Google Photos Recap，12 月](https://blog.google/products-and-platforms/products/photos/google-photos-recap-2026/) | 人物与时间统计降低回顾一年的成本。 | 统计前先解决人物旧路径和重复计数；回忆页应允许隐藏人物和日期，不默认生成敏感回顾。 |
+| [Apple Photos 与 Apple Intelligence](https://support.apple.com/en-gb/guide/mac-help/mchl35c53342/26/mac/26) · [人物与重复项](https://support.apple.com/en-asia/guide/photos/phtad9d981ab/mac) | 系统相册支持自然语言找照片/视频、制作回忆影片和移除干扰物；人物/宠物可人工纠错合并，重复项合并后可从「最近删除」恢复。 | 不与系统相册争做编辑器或 AI 回忆生成器。差异化放在任意文件夹索引、手机到电脑的可验证归档、任务可暂停与跨平台自有文件管理；不要暗示能直接管理 Apple Photos 专有图库。 |
 
 ## 12 月 16 日动态复核
 
