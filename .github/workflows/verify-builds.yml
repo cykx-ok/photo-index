@@ -45,7 +45,7 @@ jobs:
       - name: Compile APKs and test Android ZIP export
         if: matrix.platform == 'Android'
         run: |
-          flutter build apk --no-pub --release -t lib/main_mobile.dart --split-per-abi
+          flutter build apk --release -t lib/main_mobile.dart --split-per-abi
           for abi in armeabi-v7a arm64-v8a x86_64; do
             test -s "build/app/outputs/flutter-apk/app-$abi-release.apk"
           done
