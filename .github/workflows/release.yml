@@ -39,7 +39,8 @@ jobs:
       - name: Run Flutter regression suite
         run: |
           mkdir -p "$RUNNER_TEMP/photo-index-tests"
-          PHOTO_HOME="$RUNNER_TEMP/photo-index-tests" flutter test --no-pub
+          export PHOTO_HOME="$RUNNER_TEMP/photo-index-tests"
+          flutter test --no-pub --concurrency=1
       - name: Test native ZIP writer
         run: ./scripts/test-backup-archive.sh
       - name: Build APKs
@@ -80,7 +81,7 @@ jobs:
           trap 'rm -rf "$PHOTO_HOME"' EXIT
           PHOTO_FACE_E2E=1 PHOTOCORE_MODELS="$PWD/engine/models" \
             PHOTOCORE_EXECUTABLE="$PWD/engine/build/photocore" \
-            flutter test --no-pub test/desktop_face_test.dart
+            flutter test --no-pub --concurrency=1
       - name: Build app and installers
         run: |
           flutter build macos --no-pub --release -t lib/main.dart
