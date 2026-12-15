@@ -33,19 +33,19 @@
 
 五支 GIF 均为 1440 × 1000，由真实界面与示例数据合成，并非设备录屏。[在项目介绍页按需播放](https://cykx-ok.github.io/posts/7/)。
 
-> **v0.6.8 · 2026-12-15**：修复 macOS 首次人脸分析时索引目录不存在导致数据库无法创建的问题；失败状态现在可以直接重试，并会显示明确错误。新增真实照片、损坏输入、索引续跑和打包引擎回归测试。
+> **v0.6.9 · 2026-12-15**：修复 macOS 首次人脸分析时索引目录不存在导致数据库无法创建的问题；失败状态现在可以直接重试，并会显示明确错误。新增真实照片、损坏输入、索引续跑和打包引擎回归测试。
 
 [Live Photo 和动态照片互转，人物按脸聚类：菜鱼照片小助手](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
 
 ### 下载
 
-**当前可下载：v0.6.8（build 15）** · 2026-12-15 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases) · [完整项目介绍](https://cykx-ok.github.io/#project-photo-index)
+**下载：从正式发布页选择安装包** · 2026-12-15 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases) · [完整项目介绍](https://cykx-ok.github.io/#project-photo-index)
 
 | 平台 | 下载 | 大小 | 系统要求 |
 |---|---|---|---|
-| **macOS** | [DMG 安装包](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-macos-v0.6.8.dmg) · [ZIP 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-macos-v0.6.8.zip) | 发布构建中 | macOS 13+，Apple Silicon（M1 及以后） |
-| **Android** | [arm64-v8a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-android-arm64-v0.6.8.apk) · [armeabi-v7a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-android-armeabi-v7a-v0.6.8.apk) · [x86_64](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-android-x86_64-v0.6.8.apk) | 发布构建中 | Android 8.0+；不确定选 arm64-v8a |
-| **iOS** | [未签名 IPA](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-ios-v0.6.8-unsigned.ipa) | 发布构建中 | iOS 15+，需自行签名 |
+| **macOS** | [DMG / ZIP](https://github.com/cykx-ok/photo-index/releases/latest) | — | macOS 13+，Apple Silicon（M1 及以后） |
+| **Android** | [APK (arm64-v8a / armeabi-v7a / x86_64)](https://github.com/cykx-ok/photo-index/releases/latest) | — | Android 8.0+；不确定选 arm64-v8a |
+| **iOS** | [IPA](https://github.com/cykx-ok/photo-index/releases/latest) | — | iOS 15+，需自行签名 |
 
 安装：
 
@@ -195,19 +195,19 @@ Face and text recognition run entirely on-device. No account, no upload of your 
 
 All five GIFs are 1440 × 1000 and assembled from real app screens with sample data. [Play them on demand on the project page](https://cykx-ok.github.io/posts/7/).
 
-> **v0.6.8 · 2026-12-15** fixes macOS face analysis when the index directory does not yet exist. Failed analysis can now be retried from the people view with a useful error message. Regression tests cover real photos, corrupt input, cached reruns, and the packaged engine.
+> **v0.6.9 · 2026-12-15** fixes macOS face analysis when the index directory does not yet exist. Failed analysis can now be retried from the people view with a useful error message. Regression tests cover real photos, corrupt input, cached reruns, and the packaged engine.
 
 [Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#project-photo-index)
 
 ### Download
 
-**Current downloads: v0.6.8 (build 15)** · 2026-12-15 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases) · [Project overview](https://cykx-ok.github.io/#project-photo-index)
+**Choose an installer from the latest published release** · 2026-12-15 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases) · [Project overview](https://cykx-ok.github.io/#project-photo-index)
 
 | Platform | Download | Size | Requirements |
 |---|---|---|---|
-| **macOS** | [DMG installer](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-macos-v0.6.8.dmg) · [ZIP fallback](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-macos-v0.6.8.zip) | Building | macOS 13+, Apple Silicon (M1 or later) |
-| **Android** | [arm64-v8a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-android-arm64-v0.6.8.apk) · [armeabi-v7a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-android-armeabi-v7a-v0.6.8.apk) · [x86_64](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-android-x86_64-v0.6.8.apk) | Building | Android 8.0+; pick arm64-v8a if unsure |
-| **iOS** | [Unsigned IPA](https://github.com/cykx-ok/photo-index/releases/download/v0.6.8/photo-index-ios-v0.6.8-unsigned.ipa) | Building | iOS 15+, sign it yourself |
+| **macOS** | [DMG / ZIP](https://github.com/cykx-ok/photo-index/releases/latest) | — | macOS 13+, Apple Silicon (M1 or later) |
+| **Android** | [APK (arm64-v8a / armeabi-v7a / x86_64)](https://github.com/cykx-ok/photo-index/releases/latest) | — | Android 8.0+; pick arm64-v8a if unsure |
+| **iOS** | [IPA](https://github.com/cykx-ok/photo-index/releases/latest) | — | iOS 15+, sign it yourself |
 
 Installing:
 
