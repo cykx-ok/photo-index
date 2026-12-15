@@ -100,7 +100,7 @@ class Job extends ChangeNotifier {
 
   /// 估算剩余时间；刚开始时返回 null。
   Duration? get remaining {
-    if (!isRunning || _startedAt == null || done <= _startedAtDone) return null;
+    if (!isRunning || shouldStop || total <= done || _startedAt == null || done <= _startedAtDone) return null;
     final elapsed = DateTime.now().difference(_startedAt!);
     final perItem = elapsed.inMilliseconds / (done - _startedAtDone);
     return Duration(milliseconds: (perItem * (total - done)).round());
@@ -116,6 +116,9 @@ class Job extends ChangeNotifier {
   void begin() {
     state = JobState.running;
     stopRequested = false;
+    finishedAt = null;
+    current = null;
+    note = '';
     _startedAt = DateTime.now();
     _startedAtDone = done;
     recent.clear();
@@ -140,18 +143,19 @@ class Job extends ChangeNotifier {
   void update({int? done, int? total, String? note}) {
     this.done = done ?? this.done;
     this.total = total ?? this.total;
-    this.note = note ?? this.note;
+    if (!shouldStop) this.note = note ?? this.note;
     notifyListeners();
   }
 
   void finish(JobState result, {String? note}) {
     state = result;
+    current = null;
     this.note = note ?? this.note;
     // 完成时把进度补满：任务中途停顿过的话 done 会停在检查点，
     // 界面上就会出现“已完成 20%”这种自相矛盾的进度条
     if (result == JobState.done && total > 0 && done < total) done = total;
     if (result == JobState.done) finishedAt = DateTime.now();
-    if (result == JobState.paused && this.note.isEmpty)
+    if (result == JobState.paused && (this.note.isEmpty || this.note == '正在暂停…'))
       this.note = '已暂停，可以从这里继续';
     notifyListeners();
   }
@@ -206,7 +210,9 @@ class JobManager extends ChangeNotifier {
       _runners[kind] = runner;
 
   Future<void> start(JobKind kind, {bool retryUnavailable = false}) async {
+    final generation = _pauseGeneration;
     await ready;
+    if (generation != _pauseGeneration) return;
     final job = jobs[kind]!;
     final runner = _runners[kind];
     if (runner == null ||
@@ -239,7 +245,11 @@ class JobManager extends ChangeNotifier {
     job.notifyListeners();
   }
 
+  int _pauseGeneration = 0;
+  int get pauseGeneration => _pauseGeneration;
+
   void pauseAll() {
+    _pauseGeneration++;
     for (final kind in JobKind.values) {
       pause(kind);
     }
@@ -251,6 +261,7 @@ class JobManager extends ChangeNotifier {
     if (job.isRunning) return;
     job
       ..state = JobState.idle
+      ..stopRequested = false
       ..done = 0
       ..total = 0
       ..note = ''

@@ -73,5 +73,20 @@ void main() {
     debugPrint('空间统计首次 ${storage.first} µs');
     storage.sort();
     debugPrint('空间统计中位耗时 ${storage[3]} µs');
+    state.section = Section.photos;
+    state.query = '';
+    state.toggleFilter(LibraryFilter.missingDate);
+    final samples = <int>[];
+    final before = ProcessInfo.currentRss;
+    for (var round = 0; round < 31; round++) {
+      final timer = Stopwatch()..start();
+      state.toggleFilter(LibraryFilter.large);
+      final results = state.visible;
+      samples.add(timer.elapsedMicroseconds);
+      expect(results.length, round.isEven ? 0 : 20000);
+      expect(state.visible, same(results));
+    }
+    samples.sort();
+    debugPrint('筛选中位数 ${samples[15]} µs，P95 ${samples[29]} µs，RSS 变化 ${ProcessInfo.currentRss - before} B');
   });
 }

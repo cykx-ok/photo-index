@@ -123,7 +123,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     if (appState.loaded) return;
     appState.load().then((_) {
       // 已有相似度结果：在后台把重复/连拍分组准备好
-      if (appState.similarity.hashes.length > 1) appState.refreshDuplicates();
+      unawaited(appState.refreshDuplicates());
       _maybeShowSetup();
     });
   }
@@ -313,8 +313,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
                     actionLabel: '显示全部',
                     onAction: () {
                       _clearSearch();
-                      appState.setPhotoKind('all');
-                      appState.setPhotoDates(null, null);
+                      appState.resetPhotoFilters();
                     },
                   )
                 : appState.byDay
@@ -403,6 +402,23 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
               selectedColor: scheme.primary,
               labelStyle: TextStyle(fontSize: 13, color: state.photoKind == filter.key ? scheme.onPrimary : scheme.onSurfaceVariant),
             ),
+          PopupMenuButton<LibraryFilter>(
+            tooltip: '更多筛选',
+            icon: Icon(Icons.tune_rounded, color: state.filters.isEmpty ? null : scheme.primary),
+            onSelected: state.toggleFilter,
+            itemBuilder: (_) => [
+              for (final filter in LibraryFilter.values)
+                CheckedPopupMenuItem(value: filter, checked: state.filters.contains(filter), child: Text(filter.label)),
+            ],
+          ),
+          for (final filter in state.filters)
+            InputChip(label: Text(filter.label), onDeleted: () => state.toggleFilter(filter),
+              deleteButtonTooltipMessage: '移除${filter.label}', visualDensity: VisualDensity.compact),
+          if (state.filters.isNotEmpty || dates != null || state.photoKind != 'all')
+            TextButton(onPressed: () {
+              _clearSearch();
+              state.resetPhotoFilters();
+            }, child: const Text('清除全部条件')),
           if (dates == null)
             OutlinedButton.icon(
               onPressed: state.files.isEmpty ? null : () => _pickPhotoDates(context),

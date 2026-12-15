@@ -267,6 +267,41 @@ void main() {
     expect(appState.photoDates, isNull);
   });
 
+  testWidgets('小窗口多选筛选、逐项移除与零结果恢复', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final located = video('located.mov')..gpsLat = 0..gpsLon = 0;
+    appState
+      ..loaded = true
+      ..root = '/demo'
+      ..files = [located, video('unknown.mov')]
+      ..selectedPath = null
+      ..setupPrompt = false
+      ..section = Section.photos
+      ..resetPhotoFilters();
+    await tester.pumpWidget(const PhotoIndexApp());
+    await tester.pumpAndSettle();
+    Future<void> choose(String label) async {
+      await tester.tap(find.byTooltip('更多筛选'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+    await choose('有定位');
+    expect(appState.visible, [located]);
+    await choose('无 EXIF 日期');
+    await tester.tap(find.byTooltip('移除有定位'));
+    await tester.pumpAndSettle();
+    expect(appState.visible.length, 2);
+    await choose('至少 10 MiB');
+    expect(appState.visible, isEmpty);
+    await tester.tap(find.text('显示全部'));
+    await tester.pumpAndSettle();
+    expect(appState.filters, isEmpty);
+    expect(appState.visible.length, 2);
+  });
+
   testWidgets('大图在当前结果内翻页，不越界', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

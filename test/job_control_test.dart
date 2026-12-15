@@ -4,12 +4,69 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_index_app/jobs.dart';
+import 'package:photo_index_app/mobile/media_api.dart';
 import 'package:photo_index_app/mobile/similar.dart';
 import 'package:photo_index_app/mobile/state.dart';
 import 'package:photo_index_app/scanner.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('缩略图读取异常和损坏输入不阻断后续画面指纹计算', () async {
+    const channel = MethodChannel('photoindex/media');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final api = MediaApi();
+    final valid = await File('test/fixtures/motion/still.jpg').readAsBytes();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final id = call.arguments['id'];
+      if (id == 1) throw PlatformException(code: 'missing');
+      if (id == 2) return valid.sublist(0, 4);
+      return valid;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    for (final id in [1, 2, 3]) {
+      final item = MediaItem(
+        id: id,
+        uri: 'demo:$id',
+        name: '$id.jpg',
+        mime: 'image/jpeg',
+        dateMs: 0,
+        size: valid.length,
+        width: 9,
+        height: 8,
+        bucket: 'demo',
+        isVideo: false,
+        durationMs: 0,
+        isMotion: false,
+      );
+      expect(await dHash(api, item), id == 3 ? isNotNull : isNull);
+    }
+  });
+
+  test('暂停拦截尚在等待状态恢复的任务，不影响后续手动启动', () async {
+    final directory = await Directory.systemTemp.createTemp('photo-pause-');
+    addTearDown(() => directory.delete(recursive: true));
+    final manager = JobManager(File('${directory.path}/tasks.json'));
+    var starts = 0;
+    manager.register(JobKind.scan, (job) async {
+      starts++;
+      job.setCurrent('demo.png');
+      manager.pauseAll();
+      job.update(done: 3, total: 10, note: 'late update');
+      expect(job.note, '正在暂停…');
+      expect(job.remaining, isNull);
+      job.finish(JobState.paused);
+    });
+    final pending = manager.start(JobKind.scan);
+    manager.pauseAll();
+    await pending;
+    expect(starts, 0);
+    await manager.start(JobKind.scan);
+    expect(starts, 1);
+    expect(manager[JobKind.scan].current, isNull);
+    expect(manager[JobKind.scan].note, startsWith('已暂停'));
+  });
 
   test('批量暂停只影响运行项，任务检查点持久化后可继续', () async {
     final directory = await Directory.systemTemp.createTemp('photo-jobs-');

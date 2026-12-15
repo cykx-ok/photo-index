@@ -1960,7 +1960,7 @@ class _SimilarViewState extends State<SimilarView> {
                                 fontSize: 13,
                               ),
                             ),
-                            if (state.groupIsExact(g)) ...[
+                            if (state.groupSharesFingerprint(g)) ...[
                               const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
@@ -1972,7 +1972,7 @@ class _SimilarViewState extends State<SimilarView> {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  '完全重复',
+                                  '指纹相同',
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: scheme.primary,

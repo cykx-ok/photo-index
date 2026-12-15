@@ -463,16 +463,18 @@ class _SimilarTabState extends State<SimilarTab> {
   bool _running = false;
   int _done = 0;
   int _total = 0;
-  List<List<MediaItem>> _exact = const []; // 完全重复（画面指纹一模一样）
+  List<List<MediaItem>> _exact = const [];
   List<List<MediaItem>> _similar = const []; // 相似 / 连拍
   String? _note;
 
   Future<void> _run() async {
     final state = widget.state;
     if (!state.booted) await state.boot();
+    if (!mounted || _running) return;
     var images = state.images;
     if (images.isEmpty) {
       await state.load();
+      if (!mounted || _running) return;
       images = state.images;
     }
     if (images.isEmpty) {
@@ -494,7 +496,7 @@ class _SimilarTabState extends State<SimilarTab> {
     Future<void> worker() async {
       while (true) {
         await state.waitIfPaused('similar');
-        if (state.isCancelled('similar')) return;
+        if (state.isCancelled('similar') || !identical(images, state.images)) return;
         final i = cursor++;
         if (i >= images.length) return;
         final it = images[i];
@@ -512,10 +514,15 @@ class _SimilarTabState extends State<SimilarTab> {
     await Future.wait([for (var k = 0; k < 4; k++) worker()]);
     if (identical(images, state.images)) state.hashes.addAll(hashes);
     await state.waitIfPaused('similar');
-    final raw = state.isCancelled('similar')
+    final raw = state.isCancelled('similar') || !identical(images, state.images)
         ? const <List<String>>[]
         : await compute(clusterHashes, hashes);
     await state.waitIfPaused('similar');
+    if (!identical(images, state.images)) {
+      state.jobEnd('similar', '图库已更新，请重新分析');
+      if (mounted) setState(() { _running = false; _note = '图库已更新，请重新分析'; });
+      return;
+    }
     if (state.isCancelled('similar')) {
       state.jobEnd('similar');
       if (mounted) setState(() { _running = false; _note = '已停止'; });
@@ -524,7 +531,6 @@ class _SimilarTabState extends State<SimilarTab> {
     final exact = <List<MediaItem>>[];
     final similar = <List<MediaItem>>[];
     for (final g in raw) {
-      // 同一组里再按 64 位指纹分桶：值完全一样 = 完全重复
       final buckets = <int, List<String>>{};
       for (final k in g) {
         (buckets[hashes[k]!] ??= []).add(k);
@@ -558,7 +564,7 @@ class _SimilarTabState extends State<SimilarTab> {
           similar.fold<int>(0, (s, g) => s + g.length);
       _note = (exact.isEmpty && similar.isEmpty)
           ? '没有找到明显重复的照片'
-          : '完全重复 ${exact.length} 组（${exact.fold<int>(0, (s, g) => s + g.length)} 张）'
+          : '指纹相同 ${exact.length} 组（${exact.fold<int>(0, (s, g) => s + g.length)} 张）'
               ' · 相似或连拍 ${similar.length} 组（${similar.fold<int>(0, (s, g) => s + g.length)} 张）'
               ' · 共占 $total 张';
     });
@@ -620,7 +626,7 @@ class _SimilarTabState extends State<SimilarTab> {
                     children: [
                       Text(
                           groups == _exact
-                              ? '${g.length} 张完全相同'
+                              ? '${g.length} 张指纹相同'
                               : '${g.length} 张相似',
                           style: TextStyle(
                               color: _textPri,
@@ -641,7 +647,7 @@ class _SimilarTabState extends State<SimilarTab> {
       }
     }
 
-    section('完全重复', '同一张图的多份拷贝', _exact, const Color(0xFFFF9F6B));
+    section('指纹相同', '文件可能不同，请对照原图', _exact, const Color(0xFFFF9F6B));
     section('相似或连拍', '构图接近，可能是同一次快门', _similar, _accent);
 
     return Scaffold(
@@ -676,7 +682,7 @@ class _SimilarTabState extends State<SimilarTab> {
                           _running
                               ? '正在读 ${state.images.length} 张照片的画面指纹…'
                               : '点右上角「开始分析」，它会先算每张照片的画面指纹，再把长得像的归成一组。'
-                                  '\n\n完全重复和"同一场景的连拍"会分开列，方便你先删拷贝。'
+                                  '\n\n画面指纹相同不代表文件完全相同。请对照清晰度、实况和原图信息。'
                                   '\n\n只在手机本地算，不上传。',
                           style: TextStyle(
                               color: _textSec, fontSize: 13, height: 1.7),

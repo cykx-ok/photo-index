@@ -4,15 +4,15 @@ import 'media_api.dart';
 
 /// 64 位差分哈希：缩小到 9×8 灰度，逐行比较相邻像素。
 Future<int?> dHash(MediaApi api, MediaItem item, {int px = 160}) async {
-  final bytes = await api.thumb(item, px);
-  if (bytes == null) return null;
+  ui.Codec? codec;
+  ui.Image? image;
   try {
-    final codec = await ui.instantiateImageCodec(bytes, targetWidth: 9, targetHeight: 8);
+    final bytes = await api.thumb(item, px);
+    if (bytes == null) return null;
+    codec = await ui.instantiateImageCodec(bytes, targetWidth: 9, targetHeight: 8);
     final frame = await codec.getNextFrame();
-    final img = frame.image;
-    final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-    img.dispose();
-    codec.dispose();
+    image = frame.image;
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     if (data == null) return null;
     final gray = List<int>.filled(72, 0);
     for (var y = 0; y < 8; y++) {
@@ -37,6 +37,9 @@ Future<int?> dHash(MediaApi api, MediaItem item, {int px = 160}) async {
     return h;
   } catch (_) {
     return null;
+  } finally {
+    image?.dispose();
+    codec?.dispose();
   }
 }
 

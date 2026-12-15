@@ -90,6 +90,25 @@ class EnginePaths {
 
 enum Section { photos, people, similar, text, export, lab, tasks, settings }
 
+enum LibraryFilter {
+  large('至少 10 MiB'),
+  located('有定位'),
+  camera('有设备信息'),
+  missingDate('无 EXIF 日期');
+
+  const LibraryFilter(this.label);
+  final String label;
+
+  bool accepts(MediaFile file) => switch (this) {
+    large => file.size >= 10 * 1024 * 1024,
+    located => file.gpsLat != null && file.gpsLon != null &&
+        file.gpsLat!.abs() <= 90 && file.gpsLon!.abs() <= 180,
+    camera => (file.model?.trim().isNotEmpty ?? false) ||
+        (file.make?.trim().isNotEmpty ?? false),
+    missingDate => file.dateSource != 'exif',
+  };
+}
+
 class FaceCluster {
   final int id;
   final int count;
@@ -99,6 +118,15 @@ class FaceCluster {
   /// 没有封面（老索引 / 组内照片都被删）时回落到组内第一张照片。
   final String? cover;
   FaceCluster(this.id, this.count, this.files, {this.cover});
+
+  static FaceCluster? fromIndex(Object? row, bool Function(String) exists) {
+    if (row is! Map || row['id'] is! int || row['files'] is! List) return null;
+    final paths = (row['files'] as List).whereType<String>().where(exists).toSet();
+    if (paths.isEmpty) return null;
+    final cover = row['cover'];
+    return FaceCluster(row['id'] as int, paths.length, paths.toList(),
+        cover: cover is String && paths.length == row['files'].length ? cover : null);
+  }
 }
 
 class _StorageStats {
@@ -242,6 +270,7 @@ class AppState extends ChangeNotifier {
 
   /// 重复/连拍分组（相似度算完后在后台生成）
   List<List<MediaFile>> _duplicateGroups = [];
+  int _duplicateRequest = 0;
   bool duplicatesReady = false;
 
   String root = '';
@@ -250,6 +279,10 @@ class AppState extends ChangeNotifier {
   List<MediaFile> get files => _files;
   set files(List<MediaFile> value) {
     _files = value;
+    _duplicateRequest++;
+    _duplicateGroups = [];
+    duplicatesReady = false;
+    _similarTarget = null;
     _storageStats = null;
     _clusterRequest++;
     _filesByPath = null;
@@ -435,6 +468,7 @@ class AppState extends ChangeNotifier {
 
   /// 启动时恢复：设置、索引、相似度、文字识别、人脸结果。
   Future<void> load() async {
+    final generation = jobs.pauseGeneration;
     _instance = this;
     final thumbnails = _loadThumbnailIndex(thumbDir);
     final videoMeta = _loadVideoMeta();
@@ -494,7 +528,7 @@ class AppState extends ChangeNotifier {
       );
       final cacheFile = File(_p('scan-cache.json'));
       if (root.isNotEmpty && cacheFile.existsSync()) {
-        final restored = await _restoreLibrary(cacheFile.path, root);
+        final restored = await restoreLibrary(cacheFile.path, root);
         _cache = restored.$1;
         files = restored.$2;
         _scanSaved = true;
@@ -533,7 +567,7 @@ class AppState extends ChangeNotifier {
     if (root.isNotEmpty && loadedFromCache)
       unawaited(
         Future<void>.delayed(const Duration(milliseconds: 800), () {
-          if (jobs[JobKind.scan].state != JobState.paused) checkForNewPhotos();
+          if (generation == jobs.pauseGeneration && jobs[JobKind.scan].state != JobState.paused) checkForNewPhotos();
         }),
       );
   }
@@ -544,6 +578,7 @@ class AppState extends ChangeNotifier {
       section = Section.photos;
       photoKind = 'all';
       _photoDates = null;
+      _filters = const {};
       selectedPath = null;
       _query = '';
       resetExportBatch();
@@ -562,26 +597,25 @@ class AppState extends ChangeNotifier {
   }
 
   static Future<(Map<String, Map<String, dynamic>>, List<MediaFile>)>
-  _restoreLibrary(String file, String root) => Isolate.run(() {
+  restoreLibrary(String file, String root) => Isolate.run(() {
     final data =
         jsonDecode(File(file).readAsStringSync()) as Map<String, dynamic>;
     final cache = <String, Map<String, dynamic>>{};
     final restored = <MediaFile>[];
+    final prefix = root.endsWith('/') ? root : '$root/';
     for (final entry in data.entries) {
       final path = entry.key;
+      if (!path.startsWith(prefix)) continue;
+      final relative = path.substring(prefix.length);
+      if (relative.isEmpty || relative.split('/').contains('..')) continue;
       final row = entry.value;
       if (row is! Map<String, dynamic>) continue;
       cache[path] = row;
       final name = path.substring(path.lastIndexOf('/') + 1);
-      final relative = path.startsWith('$root/')
-          ? path.substring(root.length + 1)
-          : path;
       final item = MediaFile.fromJson(path, relative, name, row);
       if (item != null) restored.add(item);
     }
-    restored.sort(
-      (first, second) => second.effectiveDate.compareTo(first.effectiveDate),
-    );
+    restored.sort(MediaFile.newestFirst);
     return (cache, restored);
   });
 
@@ -612,6 +646,27 @@ class AppState extends ChangeNotifier {
   /// 照片页的类型筛选：all / image / video / motion。
   /// 和「按天」一样只是这个页面的视图开关，不再单独占侧栏一项。
   String photoKind = 'all';
+  Set<LibraryFilter> _filters = const {};
+  Set<LibraryFilter> get filters => _filters;
+
+  void toggleFilter(LibraryFilter filter) {
+    final next = {..._filters};
+    if (!next.remove(filter)) next.add(filter);
+    _filters = Set.unmodifiable(next);
+    _visCache = null;
+    _checkSelection();
+    notifyListeners();
+  }
+
+  void resetPhotoFilters() {
+    _filters = const {};
+    _photoDates = null;
+    _query = '';
+    photoKind = 'all';
+    _visCache = null;
+    _saveSettings();
+    notifyListeners();
+  }
   (DateTime, DateTime)? _photoDates;
   (DateTime, DateTime)? get photoDates => _photoDates;
 
@@ -671,7 +726,9 @@ class AppState extends ChangeNotifier {
 
   /// 首页准备面板/任务页选择的任务：一个一个来，避免几个大任务同时抢 CPU。
   Future<void> runSetupQueue(List<JobKind> kinds) async {
+    final generation = jobs.pauseGeneration;
     for (final k in kinds) {
+      if (generation != jobs.pauseGeneration || jobs[k].isBusy) break;
       if (jobs[k].state == JobState.done ||
           jobs[k].state == JobState.unavailable)
         continue;
@@ -714,9 +771,10 @@ class AppState extends ChangeNotifier {
     // 状态是 done 也不代表真齐了：视频以前压根不生成缩略图，任务却照样记 done。
     // 这里实地看一眼还有没有缺的（有缺的会立刻命中，几乎不花时间）。
     _autoThumbKicked = true;
+    final generation = jobs.pauseGeneration;
     final library = files;
     Future.delayed(const Duration(seconds: 2), () async {
-      if (!autoThumbs || !identical(library, files)) return;
+      if (generation != jobs.pauseGeneration || !autoThumbs || !identical(library, files)) return;
       if (jobs.anyRunning) {
         _autoThumbKicked = false; // 有别的任务插进来了，等它跑完再来
         return;
@@ -724,7 +782,7 @@ class AppState extends ChangeNotifier {
       for (var index = 0; index < library.length; index++) {
         if (index % 512 == 0) {
           await Future<void>.delayed(Duration.zero);
-          if (!autoThumbs || !identical(library, files)) return;
+          if (generation != jobs.pauseGeneration || !autoThumbs || !identical(library, files)) return;
           if (jobs.anyRunning || t.isBusy) {
             _autoThumbKicked = false;
             return;
@@ -860,6 +918,9 @@ class AppState extends ChangeNotifier {
         return !date.isBefore(start) && date.isBefore(after);
       });
     }
+    if (!narrow && section == Section.photos && _filters.isNotEmpty) {
+      base = base.where((file) => _filters.every((filter) => filter.accepts(file)));
+    }
     final terms = phrase
         ? RegExp(r'"([^"\n]+)"|([^\s"]+)')
               .allMatches(normalized)
@@ -926,6 +987,8 @@ class AppState extends ChangeNotifier {
       files = result.files;
       selectedPath = null;
       similarity.retainOnly(_cache.keys.toSet());
+      unawaited(refreshDuplicates());
+      await _loadClusters();
     }
     job.setCurrent(null);
     scanErrors = result.errors;
@@ -1056,7 +1119,7 @@ class AppState extends ChangeNotifier {
       note: complete ? '已计算 ${_fmtCount(similarity.hashes.length)} 张' : '已暂停',
     );
     notifyListeners();
-    if (complete) await refreshDuplicates();
+    await refreshDuplicates();
   }
 
   List<(MediaFile, int)> similarTo(MediaFile target) =>
@@ -1064,8 +1127,7 @@ class AppState extends ChangeNotifier {
 
   List<List<MediaFile>> get duplicateGroups => _duplicateGroups;
 
-  /// 这一组是不是「完全重复」：每张的指纹都一样，典型的同一张图存了两份。
-  bool groupIsExact(List<MediaFile> group) {
+  bool groupSharesFingerprint(List<MediaFile> group) {
     if (group.length < 2) return false;
     final h = similarity.hashes[group.first.fullPath];
     if (h == null) return false;
@@ -1074,6 +1136,7 @@ class AppState extends ChangeNotifier {
 
   /// 根据已有特征重新生成重复/连拍分组（后台线程，几秒内完成）。
   Future<void> refreshDuplicates() async {
+    final request = ++_duplicateRequest;
     if (similarity.hashes.length < 2) {
       _duplicateGroups = [];
       duplicatesReady = true;
@@ -1081,19 +1144,20 @@ class AppState extends ChangeNotifier {
       return;
     }
     final groups = await similarity.duplicateGroupPaths(images);
+    if (request != _duplicateRequest) return;
     _duplicateGroups = [
       for (final g in groups)
         _sortNewestFirst([
           for (final p in g)
             if (byPath(p) case final f?) f,
         ]),
-    ];
+    ]..removeWhere((group) => group.length < 2);
     duplicatesReady = true;
     notifyListeners();
   }
 
   List<MediaFile> _sortNewestFirst(List<MediaFile> list) =>
-      list..sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
+      list..sort(MediaFile.newestFirst);
 
   // ---------- 图中文字 ----------
 
@@ -1706,16 +1770,8 @@ class AppState extends ChangeNotifier {
       final data = await readIndex(file.path) as Map<String, dynamic>;
       if (request != _clusterRequest) return;
       clusters = [
-        for (final c in data['clusters'] as List)
-          if ((c['files'] as List).any(
-            (path) => byPath(path as String) != null,
-          ))
-            FaceCluster(
-              c['id'] as int,
-              c['count'] as int,
-              (c['files'] as List).map((e) => e as String).toList(),
-              cover: c['cover'] as String?,
-            ),
+        for (final row in data['clusters'] as List)
+          if (FaceCluster.fromIndex(row, (path) => byPath(path) != null) case final cluster?) cluster,
       ];
     } catch (_) {
       if (request == _clusterRequest) clusters = [];
@@ -2225,6 +2281,7 @@ class AppState extends ChangeNotifier {
       case 'hashes':
         await delFile('$dir/hashes.json');
         similarity.hashes.clear();
+        _duplicateRequest++;
         _duplicateGroups = [];
         duplicatesReady = false;
         jobs.reset(JobKind.similarity);
@@ -2400,6 +2457,8 @@ class AppState extends ChangeNotifier {
     accuratePhotos = false;
     themeMode = 'dark';
     photoKind = 'all';
+    _photoDates = null;
+    _filters = const {};
     byDay = true;
     thumbnailExtent = 180;
     parallelism = 0;

@@ -12,6 +12,10 @@ import 'dart:typed_data';
 const int kScanCacheVersion = 6;
 
 class MediaFile {
+  static int newestFirst(MediaFile first, MediaFile second) {
+    final date = second.effectiveDate.compareTo(first.effectiveDate);
+    return date != 0 ? date : first.fullPath.compareTo(second.fullPath);
+  }
   final String name;
   final String fullPath;
   final String relPath;
@@ -398,10 +402,7 @@ Future<ScanResult> scanDirectory(
     cache?.addAll(newCache);
     return interrupted();
   }
-  files.sort((a, b) {
-    final date = b.effectiveDate.compareTo(a.effectiveDate);
-    return date != 0 ? date : a.fullPath.compareTo(b.fullPath);
-  });
+  files.sort(MediaFile.newestFirst);
   if (cache != null) {
     cache
       ..clear()
