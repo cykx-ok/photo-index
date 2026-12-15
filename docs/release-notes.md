@@ -1,7 +1,11 @@
 ## 中文
 
-**菜鱼照片小助手 v0.6.9（build 16）**：修复 macOS 人脸分析启动失败，并增加真实样片回归验证。
+**菜鱼照片小助手 v0.6.10（build 17）**：改进 Mac 图库搜索和桌面后台任务控制，包含 v0.6.9 人脸启动修复。
 
+- 日期范围可与照片、视频、实况类型叠加；双引号搜索完整短语，筛选可独立清除。
+- 对人脸错误重试、日期选择器打开/清除、整日边界、短语匹配、任务暂停/恢复和中断扫描续跑均有专门回归测试；回归使用公开样片和隔离临时目录。
+- 可一次暂停正在运行的桌面索引与导出；重启不会擅自恢复已暂停的扫描。
+- 扫描中途暂停不替换现有图库，同一会话内继续时复用已完成的解析。
 - 首次运行自动创建 `~/Projects` 人脸索引目录，避免 SQLite 报「unable to open database file」。
 - 旧版残留的不可用状态可以恢复和重试；人物页会展示模型或目录等具体错误。
 - 新增真实照片原生端到端测试，验证识别聚类、头像封面、损坏照片跳过与索引复用；发布前还会验证打包引擎。
@@ -22,7 +26,7 @@
 
 ## English
 
-**Caiyu Photo Index v0.6.9 (build 16)** fixes macOS face analysis startup and adds native regression coverage with real portrait samples.
+**Caiyu Photo Index v0.6.10 (build 17)** adds composable date filters and quoted phrase search on Mac, plus a batch pause control for desktop indexing and export. It includes the earlier macOS face startup fix and regression coverage with a real portrait sample.
 
 - The face database and output directories are created automatically on first use.
 - Previous “unavailable” states are recoverable, and the people view shows actionable engine errors with a retry button.

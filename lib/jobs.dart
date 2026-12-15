@@ -208,24 +208,24 @@ class JobManager extends ChangeNotifier {
   Future<void> start(JobKind kind, {bool retryUnavailable = false}) async {
     await ready;
     final job = jobs[kind]!;
-    if (job.isRunning ||
+    final runner = _runners[kind];
+    if (runner == null ||
+        job.isRunning ||
         (job.state == JobState.unavailable && !retryUnavailable))
       return;
     job.begin();
-    notifyListeners();
     try {
-      await _runners[kind]?.call(job);
+      await runner(job);
     } catch (e) {
       job.finish(JobState.error, note: '出错了：$e');
     }
     await save();
-    notifyListeners();
   }
 
   /// 请求暂停。运行器会在下一批处理前停下并保存进度。
   void pause(JobKind kind) {
     final job = jobs[kind]!;
-    if (!job.isRunning) return;
+    if (!job.isRunning || job.stopRequested) return;
     job.stopRequested = true;
     job.note = '正在暂停…';
     // 直接把子进程结束掉：引擎都是按批提交的（人脸 64 行一个事务、
@@ -237,6 +237,12 @@ class JobManager extends ChangeNotifier {
       } catch (_) {}
     }
     job.notifyListeners();
+  }
+
+  void pauseAll() {
+    for (final kind in JobKind.values) {
+      pause(kind);
+    }
   }
 
   /// 清空结果，回到未开始状态。
@@ -262,13 +268,19 @@ class JobManager extends ChangeNotifier {
     job.notifyListeners();
   }
 
-  Future<void> save() async {
+  Future<void> _saving = Future.value();
+
+  Future<void> save() => _saving = _saving.then((_) async {
+    final temp = File('${_stateFile.path}.tmp');
     try {
       await _stateFile.parent.create(recursive: true);
-      final data = {for (final e in jobs.entries) e.key.name: e.value.toJson()};
-      await _stateFile.writeAsString(jsonEncode(data));
+      final data = {
+        for (final entry in jobs.entries) entry.key.name: entry.value.toJson(),
+      };
+      await temp.writeAsString(jsonEncode(data), flush: true);
+      await temp.rename(_stateFile.path);
     } catch (_) {}
-  }
+  });
 
   Future<void> _load() async {
     try {

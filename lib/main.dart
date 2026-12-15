@@ -62,6 +62,8 @@ class PhotoIndexApp extends StatelessWidget {
       listenable: appState,
       builder: (context, _) => MaterialApp(
       title: appName,
+      locale: const Locale('en'),
+      supportedLocales: const [Locale('en')],
       debugShowCheckedModeBanner: false,
       theme: _light,
       darkTheme: _dark,
@@ -141,13 +143,16 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
 
   void _rebuild() {
     if (!mounted) return;
-    if (appState.files.isEmpty && _search.text.isNotEmpty) {
+    if (_searchRoot != appState.root || (appState.files.isEmpty && _search.text.isNotEmpty)) {
+      _searchRoot = appState.root;
       _debounce?.cancel();
       _search.clear();
     }
     setState(() {});
     _maybeShowSetup();
   }
+
+  String _searchRoot = appState.root;
 
   /// 每个会话最多问一次：默认四项准备任务都没开，先问要不要后台跑。
   bool _setupShown = false;
@@ -302,12 +307,13 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
             child: visible.isEmpty
                 ? InfoCard(
                     icon: Icons.search_off_rounded,
-                    title: appState.query.trim().isEmpty ? '此分类下暂无照片或视频' : '没有找到匹配的项目',
-                    body: '试试更短的文件名、拍摄年份或设备名称，也可以切换到全部类型。',
+                    title: appState.files.isEmpty ? '图库暂时没有照片或视频' : '没有找到匹配的项目',
+                    body: '试试放宽日期范围、缩短关键词，或切换到全部类型。',
                     actionLabel: '显示全部',
                     onAction: () {
                       _clearSearch();
                       appState.setPhotoKind('all');
+                      appState.setPhotoDates(null, null);
                     },
                   )
                 : appState.byDay
@@ -339,10 +345,38 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     };
   }
 
+  Future<void> _pickPhotoDates(BuildContext context) async {
+    final libraryRoot = appState.root;
+    final dates = appState.photoDates;
+    var earliest = DateTime.now();
+    var latest = earliest;
+    for (final file in appState.files) {
+      final date = file.effectiveDate;
+      if (date.isBefore(earliest)) earliest = date;
+      if (date.isAfter(latest)) latest = date;
+    }
+    if (dates != null) {
+      if (dates.$1.isBefore(earliest)) earliest = dates.$1;
+      if (dates.$2.isAfter(latest)) latest = dates.$2;
+    }
+    final chosen = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(earliest.year),
+      lastDate: DateTime(latest.year, 12, 31),
+      initialDateRange: dates == null ? null : DateTimeRange(start: dates.$1, end: dates.$2),
+      helpText: '按日期筛选图库',
+      saveText: '应用筛选',
+    );
+    if (mounted && chosen != null && libraryRoot == appState.root) {
+      appState.setPhotoDates(chosen.start, chosen.end);
+    }
+  }
+
   /// 照片页顶部：左边按类型筛（全部/照片/视频/实况，带数量），右边切视图（平铺/按天）。
   Widget _photosToolbar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final state = appState;
+    final dates = state.photoDates;
     final filters = {
       'all': '全部 ${fmt(state.files.length)}',
       'image': '照片 ${fmt(state.imageCount)}',
@@ -367,6 +401,22 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
               backgroundColor: scheme.surfaceContainerLow,
               selectedColor: scheme.primary,
               labelStyle: TextStyle(fontSize: 13, color: state.photoKind == filter.key ? scheme.onPrimary : scheme.onSurfaceVariant),
+            ),
+          if (dates == null)
+            OutlinedButton.icon(
+              onPressed: state.files.isEmpty ? null : () => _pickPhotoDates(context),
+              style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+              icon: const Icon(Icons.date_range_rounded, size: 16),
+              label: const Text('日期范围'),
+            )
+          else
+            InputChip(
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(Icons.date_range_rounded, size: 16),
+              label: Text('${dates.$1.year}/${dates.$1.month}/${dates.$1.day} – ${dates.$2.year}/${dates.$2.month}/${dates.$2.day}'),
+              onPressed: () => _pickPhotoDates(context),
+              onDeleted: () => state.setPhotoDates(null, null),
+              deleteButtonTooltipMessage: '清除日期筛选',
             ),
           SegmentedButton<bool>(
             showSelectedIcon: false,
@@ -825,7 +875,7 @@ class _Header extends StatelessWidget {
               onChanged: onChanged,
               decoration: InputDecoration(
                 isDense: true,
-                hintText: appState.section == Section.text ? '搜索图片中的文字' : '文件名、日期、设备',
+                hintText: appState.section == Section.text ? '搜索图片中的文字' : '文件名、设备或 "完整短语"',
                 prefixIcon: const Tooltip(message: '搜索（⌘F）· 空格分隔多个关键词', child: Icon(Icons.search_rounded, size: 20)),
                 suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (appState.section == Section.photos) IconButton(
@@ -931,6 +981,15 @@ class _TasksViewState extends State<_TasksView> {
             const SizedBox(width: 6),
             Text('扫描后自动开始分析', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
           ]),
+          if (running.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: running.any((kind) => !jobs[kind].stopRequested) ? jobs.pauseAll : null,
+                icon: const Icon(Icons.pause_rounded, size: 18),
+                label: const Text('暂停所有索引与导出任务'),
+              ),
+            ),
 
           // 正在处理：让用户看到软件此刻在做什么，而不是只看到一个进度条
           if (running.isNotEmpty) ...[

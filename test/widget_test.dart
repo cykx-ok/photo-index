@@ -25,9 +25,19 @@ void main() {
   test('昼夜主题的正文、辅助文字和主按钮可读', () {
     for (final brightness in Brightness.values) {
       final colors = seaColors(brightness);
-      for (final pair in [(colors.onSurface, colors.surface), (colors.outline, colors.surfaceContainerLow), (colors.onPrimary, colors.primary)]) {
-        final luminance = [pair.$1.computeLuminance(), pair.$2.computeLuminance()]..sort();
-        expect((luminance.last + 0.05) / (luminance.first + 0.05), greaterThanOrEqualTo(4.5));
+      for (final pair in [
+        (colors.onSurface, colors.surface),
+        (colors.outline, colors.surfaceContainerLow),
+        (colors.onPrimary, colors.primary),
+      ]) {
+        final luminance = [
+          pair.$1.computeLuminance(),
+          pair.$2.computeLuminance(),
+        ]..sort();
+        expect(
+          (luminance.last + 0.05) / (luminance.first + 0.05),
+          greaterThanOrEqualTo(4.5),
+        );
       }
     }
   });
@@ -77,6 +87,35 @@ void main() {
     expect(state.visible, [files.first]);
   });
 
+  test('日期包含整天，可叠加类型与短语；文字页不受图库日期影响', () {
+    final early = video('Sun Hill.mov')
+      ..dateTaken = DateTime(2025, 3, 30, 23, 59);
+    final late = video('Hill Sun.mov')..dateTaken = DateTime(2025, 3, 31);
+    final state = AppState(JobManager(File('/demo/jobs.json')))
+      ..files = [early, late]
+      ..ocr = {late.fullPath: '一张 晚霞'}
+      ..query = 'sun hill';
+    expect(state.visible, [early, late]);
+    state.query = '"sun hill"';
+    expect(state.visible, [early]);
+    state.query = 'hill';
+    state.selectedPath = late.fullPath;
+    state.setPhotoDates(DateTime(2025, 3, 30), DateTime(2025, 3, 30));
+    expect(state.selectedPath, isNull);
+    expect(state.visible, [early]);
+    state.setPhotoKind('image');
+    expect(state.visible, isEmpty);
+    state.setPhotoKind('video');
+    expect(state.visible, [early]);
+    state.section = Section.text;
+    state.query = '晚霞';
+    expect(state.visible, [late]);
+    state.section = Section.photos;
+    state.query = '';
+    state.setPhotoDates(null, null);
+    expect(state.visible, [early, late]);
+  });
+
   testWidgets('首次使用：取消选择保留路径，选好后可以扫描', (tester) async {
     appState.loaded = true;
     const channel = MethodChannel('photo_index/folders');
@@ -86,7 +125,10 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(const PhotoIndexApp());
     expect(find.text('菜鱼照片小助手'), findsOneWidget);
-    expect(Theme.of(tester.element(find.byType(SeaBanner))).brightness, Brightness.dark);
+    expect(
+      Theme.of(tester.element(find.byType(SeaBanner))).brightness,
+      Brightness.dark,
+    );
     await tester.tap(find.text('选择照片文件夹'));
     await tester.pumpAndSettle();
     expect(find.text('开始扫描'), findsNothing);
@@ -96,7 +138,10 @@ void main() {
     expect(find.text('/demo'), findsOneWidget);
     await tester.tap(find.byTooltip('切换到白天'));
     await tester.pumpAndSettle();
-    expect(Theme.of(tester.element(find.byType(SeaBanner))).brightness, Brightness.light);
+    expect(
+      Theme.of(tester.element(find.byType(SeaBanner))).brightness,
+      Brightness.light,
+    );
     expect(find.text('/demo'), findsOneWidget);
     await tester.tap(find.byTooltip('切换到深海'));
     await tester.pumpAndSettle();
@@ -115,6 +160,11 @@ void main() {
       ..setupPrompt = false;
     await tester.pumpWidget(const PhotoIndexApp());
     final background = jobs[JobKind.ocr];
+    appState.setPhotoDates(DateTime(2025, 6, 1), DateTime(2025, 6, 1));
+    await tester.pump();
+    await tester.tap(find.byTooltip('清除日期筛选'));
+    await tester.pump();
+    expect(appState.photoDates, isNull);
     background.begin();
     await tester.pump();
     final grid = tester.widget<PhotoGrid>(find.byType(PhotoGrid));
@@ -139,14 +189,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(CheckedPopupMenuItem<double>, '紧凑'));
     await tester.pumpAndSettle();
-    expect(tester.widget<PhotoGrid>(find.byType(PhotoGrid)).thumbnailExtent, 120);
+    expect(
+      tester.widget<PhotoGrid>(find.byType(PhotoGrid)).thumbnailExtent,
+      120,
+    );
     appState.select(files.first.fullPath);
     await tester.pumpAndSettle();
     expect(find.text('视频信息'), findsOneWidget);
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await tester.pumpAndSettle();
-    expect(Theme.of(tester.element(find.byType(PhotoGrid))).brightness, Brightness.dark);
+    expect(
+      Theme.of(tester.element(find.byType(PhotoGrid))).brightness,
+      Brightness.dark,
+    );
     await tester.enterText(find.byType(TextField), 'Summer');
     await tester.pump(const Duration(milliseconds: 200));
     expect(appState.visible, [files.first]);
@@ -174,7 +230,10 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isTrue);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+      isTrue,
+    );
     await tester.enterText(find.byType(TextField), 'Winter');
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 200));
@@ -183,8 +242,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('日期范围选择器可用，应用后显示可清除的筛选标记', (tester) async {
+    tester.view.physicalSize = const Size(1000, 750);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    appState
+      ..loaded = true
+      ..root = '/demo'
+      ..files = files
+      ..byDay = false
+      ..setupPrompt = false
+      ..setPhotoDates(null, null);
+    await tester.pumpWidget(const PhotoIndexApp());
+    await tester.tap(find.text('日期范围'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DateRangePickerDialog), findsOneWidget);
+    Navigator.of(tester.element(find.byType(DateRangePickerDialog))).pop();
+    await tester.pumpAndSettle();
+    appState.setPhotoDates(DateTime(2025, 6, 1), DateTime(2025, 6, 1));
+    await tester.pump();
+    expect(find.byTooltip('清除日期筛选'), findsOneWidget);
+    await tester.tap(find.byTooltip('清除日期筛选'));
+    await tester.pump();
+    expect(appState.photoDates, isNull);
+  });
+
   testWidgets('大图在当前结果内翻页，不越界', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: BigPicture(item: files.first, files: files)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BigPicture(item: files.first, files: files),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Summer.mov'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);

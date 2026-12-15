@@ -532,7 +532,9 @@ class AppState extends ChangeNotifier {
     // （不重新解析、不重新加载），有新照片就自动补进索引并接着分析。
     if (root.isNotEmpty && loadedFromCache)
       unawaited(
-        Future.delayed(const Duration(milliseconds: 800), checkForNewPhotos),
+        Future<void>.delayed(const Duration(milliseconds: 800), () {
+          if (jobs[JobKind.scan].state != JobState.paused) checkForNewPhotos();
+        }),
       );
   }
 
@@ -541,6 +543,7 @@ class AppState extends ChangeNotifier {
     if (root != path) {
       section = Section.photos;
       photoKind = 'all';
+      _photoDates = null;
       selectedPath = null;
       _query = '';
       resetExportBatch();
@@ -609,6 +612,22 @@ class AppState extends ChangeNotifier {
   /// 照片页的类型筛选：all / image / video / motion。
   /// 和「按天」一样只是这个页面的视图开关，不再单独占侧栏一项。
   String photoKind = 'all';
+  (DateTime, DateTime)? _photoDates;
+  (DateTime, DateTime)? get photoDates => _photoDates;
+
+  void setPhotoDates(DateTime? start, DateTime? end) {
+    final next = start != null && end != null
+        ? (
+            DateTime(start.year, start.month, start.day),
+            DateTime(end.year, end.month, end.day),
+          )
+        : null;
+    if (next != null && next.$2.isBefore(next.$1)) return;
+    if (_photoDates == next) return;
+    _photoDates = next;
+    _checkSelection();
+    notifyListeners();
+  }
 
   /// 照片页是否按天分组（false = 平铺）。默认按天，日期一眼能看到。
   bool byDay = true;
@@ -794,7 +813,7 @@ class AppState extends ChangeNotifier {
   /// 筛选结果缓存：一次构建会请求 `visible` 好几遍（侧栏计数、顶栏张数、
   /// 网格），1.8 万张每次都重新过滤一遍太浪费，按键时就会掉帧。
   List<MediaFile>? _visCache;
-  (Section, String, bool)? _visScope;
+  (Section, String, bool, (DateTime, DateTime)?)? _visScope;
   String _visQuery = '';
   static final _termSeparator = RegExp(r'\s+');
   int _dataVersion = 0;
@@ -807,12 +826,18 @@ class AppState extends ChangeNotifier {
 
   /// 当前分区、筛选和搜索之后的照片。
   List<MediaFile> get visible {
-    final scope = (section, photoKind, searchInImageText);
+    final dates = section == Section.photos ? photoDates : null;
+    final scope = (section, photoKind, searchInImageText, dates);
     final normalized = query.trim().toLowerCase();
     final cached = _visScope == scope ? _visCache : null;
     if (cached != null && normalized == _visQuery) return cached;
-    final narrow = cached != null && normalized.startsWith(_visQuery);
-    final base = narrow
+    final phrase = normalized.contains('"');
+    final narrow =
+        cached != null &&
+        !phrase &&
+        !_visQuery.contains('"') &&
+        normalized.startsWith(_visQuery);
+    Iterable<MediaFile> base = narrow
         ? cached
         : switch (section) {
             Section.people || Section.similar => const <MediaFile>[],
@@ -821,15 +846,30 @@ class AppState extends ChangeNotifier {
             ),
             Section.photos => switch (photoKind) {
               'video' => files.where((f) => f.isVideo),
-              'image' => files.where((f) => f.isImage && !f.isVideo),
+              'image' => files.where((f) => f.isImage),
               'motion' => files.where((f) => f.isMotion),
               _ => files,
             },
             _ => files,
           };
-    final terms = normalized.split(_termSeparator).toSet();
-    final result = normalized.isEmpty
-        ? base.toList()
+    if (!narrow && dates != null) {
+      final (start, end) = dates;
+      final after = DateTime(end.year, end.month, end.day + 1);
+      base = base.where((file) {
+        final date = file.effectiveDate;
+        return !date.isBefore(start) && date.isBefore(after);
+      });
+    }
+    final terms = phrase
+        ? RegExp(r'"([^"\n]+)"|([^\s"]+)')
+              .allMatches(normalized)
+              .map((match) => match.group(1) ?? match.group(2)!)
+              .toSet()
+        : normalized.isEmpty
+        ? const <String>{}
+        : normalized.split(_termSeparator).toSet();
+    final result = terms.isEmpty
+        ? (base is List<MediaFile> ? base : base.toList())
         : base.where((f) {
             String? recognized;
             for (final term in terms) {
@@ -861,19 +901,23 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    job.update(note: '正在列出文件…');
+    job.update(done: 0, total: 0, note: '正在列出文件…');
     final result = await scanDirectory(
       root,
       cache: _cache,
       previousFiles: _scanSaved ? files : null,
-      onProgress: (done, total) => job.update(done: done, total: total),
+      onProgress: (done, total) => job.update(
+        done: done,
+        total: total,
+        note: job.shouldStop ? '正在暂停…' : '正在读取照片索引…',
+      ),
       onCurrent: (path) => job.setCurrent(path),
       shouldStop: () => job.shouldStop,
     );
     if (result.stopped) {
       job.setCurrent(null);
       _scanSaved = false;
-      job.finish(JobState.paused, note: '扫描已暂停 · 继续时复用已解析的文件');
+      job.finish(JobState.paused, note: '扫描已暂停 · 本次会话内继续可复用已解析的文件');
       notifyListeners();
       return;
     }

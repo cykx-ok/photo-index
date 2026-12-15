@@ -214,9 +214,15 @@ Future<ScanResult> scanDirectory(
   final files = <MediaFile>[];
   int errors = 0, cacheHits = 0, refreshed = 0;
   ScanResult interrupted() => ScanResult(
-    files: previousFiles ?? files, elapsed: sw.elapsed, errors: errors,
-    root: rootPath, cacheHits: cacheHits, refreshed: refreshed, stopped: true,
+    files: previousFiles ?? files,
+    elapsed: sw.elapsed,
+    errors: errors,
+    root: rootPath,
+    cacheHits: cacheHits,
+    refreshed: refreshed,
+    stopped: true,
   );
+  if (shouldStop?.call() ?? false) return interrupted();
 
   // 一次遍历收集所有媒体文件；文件名集合用于配对检测（iOS Live Photo）
   final companionPaths = <String, String?>{};
@@ -297,8 +303,9 @@ Future<ScanResult> scanDirectory(
   // 命中缓存的直接复用，其余待解析
   final pending = <String>[];
   final newCache = <String, Map<String, dynamic>>{};
-  for (final p in mediaPaths) {
-    if ((cacheHits + pending.length) % 1024 == 0) {
+  for (var index = 0; index < mediaPaths.length; index++) {
+    final p = mediaPaths[index];
+    if (index % 1024 == 0) {
       await Future<void>.delayed(Duration.zero);
       if (shouldStop?.call() ?? false) return interrupted();
     }
@@ -367,7 +374,10 @@ Future<ScanResult> scanDirectory(
 
   for (int bi = 0; bi < pending.length; bi += batchSize) {
     if (shouldStop?.call() ?? false) break;
-    final batch = pending.sublist(bi, (bi + batchSize).clamp(0, pending.length));
+    final batch = pending.sublist(
+      bi,
+      (bi + batchSize).clamp(0, pending.length),
+    );
     onCurrent?.call(batch.first);
     final results = await Future.wait<MediaFile?>(batch.map(_buildItem));
     for (int k = 0; k < results.length; k++) {
@@ -388,7 +398,10 @@ Future<ScanResult> scanDirectory(
     cache?.addAll(newCache);
     return interrupted();
   }
-  files.sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
+  files.sort((a, b) {
+    final date = b.effectiveDate.compareTo(a.effectiveDate);
+    return date != 0 ? date : a.fullPath.compareTo(b.fullPath);
+  });
   if (cache != null) {
     cache
       ..clear()
