@@ -62,8 +62,9 @@ class PhotoIndexApp extends StatelessWidget {
       listenable: appState,
       builder: (context, _) => MaterialApp(
       title: appName,
-      locale: const Locale('en'),
-      supportedLocales: const [Locale('en')],
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       debugShowCheckedModeBanner: false,
       theme: _light,
       darkTheme: _dark,

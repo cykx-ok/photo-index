@@ -71,10 +71,8 @@ void main() {
 
   test('真实引擎错误可重试，完成后 Dart 读到人物结果', () async {
     expect(EnginePaths.home, Platform.environment['PHOTO_HOME']);
-    expect(
-      Directory(EnginePaths.home).resolveSymbolicLinksSync(),
-      startsWith('/private/var/'),
-    );
+    final home = Directory(EnginePaths.home).resolveSymbolicLinksSync();
+    expect(home, startsWith('/private/tmp/photo-face-e2e.'));
     expect(EnginePaths.core, Platform.environment['PHOTOCORE_EXECUTABLE']);
     expect(EnginePaths.faceAvailable, isTrue);
     expect(File(EnginePaths.faceDb).existsSync(), isFalse);

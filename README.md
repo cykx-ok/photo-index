@@ -33,7 +33,7 @@
 
 五支 GIF 均为 1440 × 1000，由真实界面与示例数据合成，并非设备录屏。[在项目介绍页按需播放](https://cykx-ok.github.io/posts/7/)。
 
-> **v0.6.10**：Mac 照片页支持日期范围与引号短语，可和照片类型叠加筛选。任务中心可批量暂停正在运行的索引与导出。包含此前 macOS 人脸分析启动与重试修复。[查看竞品对照与取舍](docs/competitive-review.md)。
+> **v0.6.11**：Mac 照片页支持中文日期范围与引号短语，可和照片类型叠加筛选。任务中心可批量暂停正在运行的索引与导出。包含此前 macOS 人脸分析启动与重试修复。[查看竞品对照与取舍](docs/competitive-review.md)。
 
 [Live Photo 和动态照片互转，人物按脸聚类：菜鱼照片小助手](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
 
@@ -195,7 +195,7 @@ Face and text recognition run entirely on-device. No account, no upload of your 
 
 All five GIFs are 1440 × 1000 and assembled from real app screens with sample data. [Play them on demand on the project page](https://cykx-ok.github.io/posts/7/).
 
-> **v0.6.9 · 2026-12-15** fixes macOS face analysis when the index directory does not yet exist. Failed analysis can now be retried from the people view with a useful error message. Regression tests cover real photos, corrupt input, cached reruns, and the packaged engine.
+> **v0.6.11** adds date filters, quoted searches and bulk pause for desktop indexing and export. It includes the macOS face analysis startup and retry fixes.
 
 [Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#project-photo-index)
 

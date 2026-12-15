@@ -1,6 +1,6 @@
 ## 中文
 
-**菜鱼照片小助手 v0.6.10（build 17）**：改进 Mac 图库搜索和桌面后台任务控制，包含 v0.6.9 人脸启动修复。
+**菜鱼照片小助手 v0.6.11（build 18）**：改进 Mac 图库搜索、中文日历和桌面后台任务控制，包含 v0.6.9 人脸启动修复。
 
 - 日期范围可与照片、视频、实况类型叠加；双引号搜索完整短语，筛选可独立清除。
 - 对人脸错误重试、日期选择器打开/清除、整日边界、短语匹配、任务暂停/恢复和中断扫描续跑均有专门回归测试；回归使用公开样片和隔离临时目录。
@@ -26,7 +26,7 @@
 
 ## English
 
-**Caiyu Photo Index v0.6.10 (build 17)** adds composable date filters and quoted phrase search on Mac, plus a batch pause control for desktop indexing and export. It includes the earlier macOS face startup fix and regression coverage with a real portrait sample.
+**Caiyu Photo Index v0.6.11 (build 18)** adds composable date filters, a localized calendar and quoted phrase search on Mac, plus a batch pause control for desktop indexing and export. It includes the earlier macOS face startup fix and regression coverage with a real portrait sample.
 
 - The face database and output directories are created automatically on first use.
 - Previous “unavailable” states are recoverable, and the people view shows actionable engine errors with a retry button.
