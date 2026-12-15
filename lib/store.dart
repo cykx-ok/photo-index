@@ -48,6 +48,10 @@ class EnginePaths {
   }
 
   static String get core {
+    final override = kDebugMode
+        ? Platform.environment['PHOTOCORE_EXECUTABLE']
+        : null;
+    if (override != null && override.isNotEmpty) return override;
     final b = _bundledCore;
     if (b != null && File(b).existsSync()) return b;
     return _devCore;
@@ -501,6 +505,7 @@ class AppState extends ChangeNotifier {
       // 才用得上：启动时只取上次记下的条数，正表进那两个地方再读。
       ocrCount = ocrLoaded ? ocr.length : _settingsOcrCount;
       await _loadClusters();
+      await jobs.ready;
       if (!EnginePaths.faceAvailable) {
         jobs.markUnavailable(JobKind.face, '这台电脑上没有找到人脸分析引擎');
       }
@@ -1705,20 +1710,19 @@ class AppState extends ChangeNotifier {
     var finished = false;
     var failure = '';
     var stopped = false;
-    process.stdout
-        .transform(utf8.decoder)
+    final stdoutDone = process.stdout
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((line) {
-          if (line.startsWith('PROGRESS ')) {
-            final parts = line.split(' ');
+          final parts = line.split(' ');
+          if (parts.length >= 3 && parts.first == 'PROGRESS') {
             job.update(
               done: int.tryParse(parts[1]) ?? job.done,
               total: int.tryParse(parts[2]) ?? job.total,
             );
           } else if (line.startsWith('CURRENT ')) {
             job.setCurrent(line.substring(8));
-          } else if (line.startsWith('PARTIAL ')) {
-            final parts = line.split(' ');
+          } else if (parts.length >= 3 && parts.first == 'PARTIAL') {
             job.addRecent('已找到 ${parts[1]} 位人物');
             unawaited(
               _loadClusters().then((_) {
@@ -1733,38 +1737,34 @@ class AppState extends ChangeNotifier {
           } else if (line.startsWith('ERROR ')) {
             failure = line.substring(6);
           }
-        });
+        })
+        .asFuture<void>();
     // 引擎会输出大量警告，必须持续读走，否则管道满了引擎会被卡住；最后几行留作出错时的线索
     final errTail = <String>[];
-    process.stderr
-        .transform(utf8.decoder)
+    final stderrDone = process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((l) {
           if (l.trim().isNotEmpty) {
             errTail.add(l.trim());
             if (errTail.length > 3) errTail.removeAt(0);
           }
-        });
-    // 暂停：结束进程，已分析的照片都保存在索引里，下次继续
-    Timer.periodic(const Duration(milliseconds: 300), (timer) {
-      if (job.shouldStop && !finished) {
-        stopped = true;
-        process.kill();
-        timer.cancel();
-      } else if (finished) {
-        timer.cancel();
-      }
-    });
-    final code = await process.exitCode;
-    job.pids.remove(process.pid);
-    job.setCurrent(null);
-    if (code == 2) {
-      job.finish(JobState.unavailable, note: failure);
-    } else if (stopped || job.shouldStop) {
+        })
+        .asFuture<void>();
+    if (job.shouldStop) process.kill();
+    final int code;
+    try {
+      final result = await (process.exitCode, stdoutDone, stderrDone).wait;
+      code = result.$1;
+    } finally {
+      job.pids.remove(process.pid);
+      job.setCurrent(null);
+    }
+    if (stopped || job.shouldStop) {
       // 先判暂停：引擎被信号打断时也可能补一行 DONE，别把它当成跑完
       await _loadClusters();
       job.finish(JobState.paused, note: '已暂停，下次从这里继续');
-    } else if (finished) {
+    } else if (code == 0 && finished) {
       await _loadClusters();
       job.finish(
         JobState.done,

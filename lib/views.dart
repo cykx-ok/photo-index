@@ -1170,7 +1170,12 @@ class _PeopleViewState extends State<PeopleView> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.state.jobs[JobKind.face],
+    builder: (context, _) => _buildPeople(context),
+  );
+
+  Widget _buildPeople(BuildContext context) {
     final job = widget.state.jobs[JobKind.face];
     final scheme = Theme.of(context).colorScheme;
     bool isRealPhoto(String p) {
@@ -1201,6 +1206,18 @@ class _PeopleViewState extends State<PeopleView> {
         icon: Icons.face_outlined,
         title: '人脸分析不可用',
         body: job.note,
+        actionLabel: '重新检查',
+        onAction: () =>
+            widget.state.jobs.start(JobKind.face, retryUnavailable: true),
+      );
+    }
+    if (job.state == JobState.error && people.isEmpty) {
+      return InfoCard(
+        icon: Icons.error_outline,
+        title: '人脸分析失败',
+        body: job.note,
+        actionLabel: '重试',
+        onAction: () => widget.state.jobs.start(JobKind.face),
       );
     }
     if (job.state == JobState.idle) {

@@ -68,33 +68,35 @@ class Job extends ChangeNotifier {
   bool get isBusy => state == JobState.running || state == JobState.paused;
 
   /// 本次运行已用时间
-  Duration? get elapsed => _startedAt == null ? null : DateTime.now().difference(_startedAt!);
+  Duration? get elapsed =>
+      _startedAt == null ? null : DateTime.now().difference(_startedAt!);
 
   /// 处理速度（张/秒），刚开始时返回 null
   double? get rate {
     if (_startedAt == null || done <= _startedAtDone) return null;
-    final seconds = DateTime.now().difference(_startedAt!).inMilliseconds / 1000;
+    final seconds =
+        DateTime.now().difference(_startedAt!).inMilliseconds / 1000;
     if (seconds < 1) return null;
     return (done - _startedAtDone) / seconds;
   }
 
   String get title => switch (kind) {
-        JobKind.scan => '扫描照片',
-        JobKind.face => '人脸分析',
-        JobKind.similarity => '相似度计算',
-        JobKind.ocr => '图中文字识别',
-        JobKind.thumbs => '缩略图缓存',
-        JobKind.export => '导出压缩副本',
-      };
+    JobKind.scan => '扫描照片',
+    JobKind.face => '人脸分析',
+    JobKind.similarity => '相似度计算',
+    JobKind.ocr => '图中文字识别',
+    JobKind.thumbs => '缩略图缓存',
+    JobKind.export => '导出压缩副本',
+  };
 
   String get summary => switch (kind) {
-        JobKind.scan => '读取照片信息，识别实况照片',
-        JobKind.face => '找出照片里的人并按人物分组',
-        JobKind.similarity => '为每张照片计算特征，用于找相似图片',
-        JobKind.ocr => '读出截图和图片里的文字，用于搜索',
-        JobKind.thumbs => '为每张照片生成小图，浏览滚动更顺，后续分析也更快',
-        JobKind.export => '按选择的范围把照片压小写出一份副本，原图不动',
-      };
+    JobKind.scan => '读取照片信息，识别实况照片',
+    JobKind.face => '找出照片里的人并按人物分组',
+    JobKind.similarity => '为每张照片计算特征，用于找相似图片',
+    JobKind.ocr => '读出截图和图片里的文字，用于搜索',
+    JobKind.thumbs => '为每张照片生成小图，浏览滚动更顺，后续分析也更快',
+    JobKind.export => '按选择的范围把照片压小写出一份副本，原图不动',
+  };
 
   /// 估算剩余时间；刚开始时返回 null。
   Duration? get remaining {
@@ -149,22 +151,30 @@ class Job extends ChangeNotifier {
     // 界面上就会出现“已完成 20%”这种自相矛盾的进度条
     if (result == JobState.done && total > 0 && done < total) done = total;
     if (result == JobState.done) finishedAt = DateTime.now();
-    if (result == JobState.paused && this.note.isEmpty) this.note = '已暂停，可以从这里继续';
+    if (result == JobState.paused && this.note.isEmpty)
+      this.note = '已暂停，可以从这里继续';
     notifyListeners();
   }
 
   Map<String, dynamic> toJson() => {
-        'state': state.name,
-        'done': done,
-        'total': total,
-        'note': note,
-        'finishedAt': finishedAt?.toIso8601String(),
-      };
+    'state': state.name,
+    'done': done,
+    'total': total,
+    'note': note,
+    'finishedAt': finishedAt?.toIso8601String(),
+  };
 
   void restore(Map<String, dynamic> j) {
     final s = j['state'] as String?;
     // 上次退出时还在运行的任务，现在视为暂停
-    state = s == 'running' ? JobState.paused : JobState.values.firstWhere((e) => e.name == s, orElse: () => JobState.idle);
+    state = switch (s) {
+      'running' => JobState.paused,
+      'unavailable' when kind == JobKind.face => JobState.error,
+      _ => JobState.values.firstWhere(
+        (value) => value.name == s,
+        orElse: () => JobState.idle,
+      ),
+    };
     done = j['done'] as int? ?? 0;
     total = j['total'] as int? ?? 0;
     note = j['note'] as String? ?? '';
@@ -177,9 +187,10 @@ class JobManager extends ChangeNotifier {
   final Map<JobKind, Job> jobs = {for (final k in JobKind.values) k: Job(k)};
   final Map<JobKind, Future<void> Function(Job)> _runners = {};
   final File _stateFile;
+  late final Future<void> ready;
 
   JobManager(this._stateFile) {
-    _load();
+    ready = _load();
     for (final job in jobs.values) {
       job.addListener(notifyListeners);
     }
@@ -191,11 +202,15 @@ class JobManager extends ChangeNotifier {
 
   List<Job> get all => jobs.values.toList();
 
-  void register(JobKind kind, Future<void> Function(Job job) runner) => _runners[kind] = runner;
+  void register(JobKind kind, Future<void> Function(Job job) runner) =>
+      _runners[kind] = runner;
 
-  Future<void> start(JobKind kind) async {
+  Future<void> start(JobKind kind, {bool retryUnavailable = false}) async {
+    await ready;
     final job = jobs[kind]!;
-    if (job.isRunning || job.state == JobState.unavailable) return;
+    if (job.isRunning ||
+        (job.state == JobState.unavailable && !retryUnavailable))
+      return;
     job.begin();
     notifyListeners();
     try {
@@ -258,7 +273,8 @@ class JobManager extends ChangeNotifier {
   Future<void> _load() async {
     try {
       if (!_stateFile.existsSync()) return;
-      final data = jsonDecode(await _stateFile.readAsString()) as Map<String, dynamic>;
+      final data =
+          jsonDecode(await _stateFile.readAsString()) as Map<String, dynamic>;
       data.forEach((k, v) {
         final kind = JobKind.values.where((e) => e.name == k).firstOrNull;
         if (kind != null && v is Map<String, dynamic>) jobs[kind]!.restore(v);

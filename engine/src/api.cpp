@@ -522,6 +522,17 @@ int pc_face_scan(pc_ctx* ctx, const char* root, const char* db,
   if (!ctx || !root || !db || !out_json) return Fail("参数为空", -1);
   ctx->stop.store(false);
 
+  for (const char* path : {db, out_json}) {
+    const auto parent = fs::path(path).parent_path();
+    if (parent.empty()) continue;
+    std::error_code dir_error;
+    fs::create_directories(parent, dir_error);
+    if (dir_error) {
+      return Fail(std::string("无法创建人脸索引目录：") + parent.string() +
+                      "（" + dir_error.message() + "）", -1);
+    }
+  }
+
   FaceStore store;
   std::string e;
   if (!store.Open(db, &e)) return Fail(e, -1);
@@ -622,8 +633,9 @@ int pc_face_scan(pc_ctx* ctx, const char* root, const char* db,
     }
 
     const fs::path& path = todo[i];
-    const std::string rel = fs::relative(path, root, ec).generic_string();
-    if (ec || rel.empty()) return;
+    std::error_code relative_error;
+    const std::string rel = fs::relative(path, root, relative_error).generic_string();
+    if (relative_error || rel.empty()) return;
 
     std::vector<PendingFace> batch;
     ImageBuf img;

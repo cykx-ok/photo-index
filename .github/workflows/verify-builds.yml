@@ -36,7 +36,7 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Verify Dart regressions
         if: matrix.platform == 'macOS'
-        run: flutter test test/mobile_backup_test.dart test/motion_batch_test.dart test/motion_lab_test.dart
+        run: flutter test test/desktop_face_test.dart test/job_control_test.dart test/mobile_backup_test.dart test/motion_batch_test.dart test/motion_lab_test.dart
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         if: matrix.platform == 'Android'
         with:

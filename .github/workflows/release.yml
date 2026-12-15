@@ -74,12 +74,20 @@ jobs:
         run: |
           cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build --parallel 2
+      - name: Test desktop face recovery with the native engine
+        run: |
+          export PHOTO_HOME="$(mktemp -d /tmp/photo-face-e2e.XXXXXX)"
+          trap 'rm -rf "$PHOTO_HOME"' EXIT
+          PHOTO_FACE_E2E=1 PHOTOCORE_MODELS="$PWD/engine/models" \
+            PHOTOCORE_EXECUTABLE="$PWD/engine/build/photocore" \
+            flutter test --no-pub test/desktop_face_test.dart
       - name: Build app and installers
         run: |
           flutter build macos --no-pub --release -t lib/main.dart
           APP=build/macos/Build/Products/Release/photo_index_app.app
           ./tool/pack_core.sh "$APP"
           codesign --force --deep -s - "$APP"
+          bash scripts/test-macos-face.sh "$APP/Contents/Resources/core/photocore"
           mkdir -p dist /tmp/photo-index-dmg
           ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/photo-index-macos-${GITHUB_REF_NAME}.zip"
           cp -R "$APP" /tmp/photo-index-dmg/

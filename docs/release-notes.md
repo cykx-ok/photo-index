@@ -1,13 +1,12 @@
 ## 中文
 
-**菜鱼照片小助手 v0.6.7（build 14）**：三端界面与后台任务体验全面升级。目录扫描、相似分析、实况扫描与批量拆分、安卓 ZIP 备份支持暂停/继续/停止；桌面扫描中断保留上一次完整索引。
+**菜鱼照片小助手 v0.6.8（build 15）**：修复 macOS 人脸分析启动失败，并增加真实样片回归验证。
 
-- 桌面侧栏可查看活跃任务并直接暂停、继续；任务卡持续显示进度。
-- 手机增加全局任务进度条，快速查看、暂停和继续后台工作。
-- 手机图库搜索防抖，筛选无结果时可一键清除；照片分类与日期分组复用缓存。
-- 相似照片聚类移至后台线程，重复指纹减少冗余比对。
-- 安卓备份支持真正暂停 ZIP 写入，继续或取消后安全清理未完成文件。
-- 人脸与文字识别均在本机运行，不用注册账号，不上传照片。
+- 首次运行自动创建 `~/Projects` 人脸索引目录，避免 SQLite 报「unable to open database file」。
+- 旧版残留的不可用状态可以恢复和重试；人物页会展示模型或目录等具体错误。
+- 新增真实照片原生端到端测试，验证识别聚类、头像封面、损坏照片跳过与索引复用；发布前还会验证打包引擎。
+
+> 下方其他平台的系统要求与安装方式保持不变；安装包由 GitHub Actions 在本次发布中重建。
 
 ### 安装
 
@@ -23,11 +22,11 @@
 
 ## English
 
-**Caiyu Photo Index v0.6.7 (build 14)** improves browsing, background tasks and performance across desktop and mobile. Scanning, similarity analysis, Live Photo inspection/conversion and Android ZIP backup can be paused, resumed or stopped. Interrupted desktop scans keep the last complete index.
+**Caiyu Photo Index v0.6.8 (build 15)** fixes macOS face analysis startup and adds native regression coverage with real portrait samples.
 
-- macOS: Apple Silicon, macOS 13+. Open the DMG and drag the app to Applications. On first launch, use right-click → Open if Gatekeeper blocks it.
-- Android: Android 8+. Choose the APK matching your CPU architecture; arm64 is the usual choice. The APK uses a debug signing key and is not for store submission.
-- iOS: unsigned IPA; signing is required before installation.
+- The face database and output directories are created automatically on first use.
+- Previous “unavailable” states are recoverable, and the people view shows actionable engine errors with a retry button.
+- Native integration tests cover real-image clustering, corrupt files, cached reruns, and packaged-engine model loading.
 
 Face and text recognition run on-device. No account or photo upload is required. Verify your backup before deleting originals.
 
