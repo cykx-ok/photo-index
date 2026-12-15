@@ -14,6 +14,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BackupArchiveTest {
+    @Test fun pauseBlocksUntilResumeOrCancellation() {
+        for (cancel in listOf(false, true)) {
+            val transaction = BackupTransaction()
+            assertTrue(transaction.setPaused(true))
+            val worker = java.util.concurrent.FutureTask<Boolean> { transaction.checkpoint() }
+            Thread(worker).apply { isDaemon = true }.start()
+            assertThrows(java.util.concurrent.TimeoutException::class.java) {
+                worker.get(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            if (cancel) assertTrue(transaction.cancel()) else assertTrue(transaction.setPaused(false))
+            assertEquals(cancel, worker.get(2, java.util.concurrent.TimeUnit.SECONDS))
+        }
+    }
+
     private fun source(name: String, vararg bytes: Byte) = BackupSource(name, bytes.size.toLong()) {
         ByteArrayInputStream(bytes)
     }

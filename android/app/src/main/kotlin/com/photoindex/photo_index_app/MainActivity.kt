@@ -34,6 +34,10 @@ class MainActivity : FlutterActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var pendingPermission: MethodChannel.Result? = null
     private val activeBackup = AtomicReference<BackupTransaction?>(null)
+    override fun onDestroy() {
+        activeBackup.get()?.cancel()
+        super.onDestroy()
+    }
     private val faceEngine by lazy { FaceEngine(this) }
     // 人脸特征缓存：键 = id:lastModified，值 = 该图所有人脸的框+512 维向量。
     // Mac 版也是「算一次存起来」，重扫只做聚类，不然三千张要跑一小时。
@@ -282,6 +286,7 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "pauseBackup" -> result.success(activeBackup.get()?.setPaused(call.argument<Boolean>("paused") == true) == true)
                     "cancelBackup" -> result.success(activeBackup.get()?.cancel() == true)
                     "tailBytes" -> {
                         val uriStr = call.argument<String>("uri")
@@ -727,7 +732,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 val output = resolver.openOutputStream(uri, "w") ?: throw BackupProblem("backup_write")
-                val written = BackupArchive.write(output, sources, transaction::isCancelled, progress)
+                val written = BackupArchive.write(output, sources, transaction::checkpoint, progress)
                 val bytes = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
                 if (bytes != written) throw BackupProblem("backup_write")
                 val actualName = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)

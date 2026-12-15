@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'media_api.dart';
@@ -7,17 +9,42 @@ class MobileState extends ChangeNotifier {
   final MediaApi api = MediaApi();
 
   PermState perm = const PermState();
-  List<MediaItem> items = const [];
+  final Map<String, JobInfo> jobs = {};
+  int motionRevision = 0;
+  List<MediaItem> _items = const [];
+  List<MediaItem>? _images, _videos, _motions;
+  List<MediaItem> get items => _items;
+  set items(List<MediaItem> value) {
+    _items = List.unmodifiable(value);
+    _images = _videos = _motions = null;
+    hashes.clear();
+  }
 
   /// 相似页算过的画面指纹（key -> 64 位 dHash），给大图页「找相似」复用
   final Map<String, int> hashes = {};
   bool loading = false;
   bool booted = false;
   String? error;
+  bool _disposed = false;
+  bool _askedNotify = false;
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    for (final job in jobs.values) {
+      job.cancelled = true;
+      job.wake();
+    }
+    super.dispose();
+  }
 
   Future<void> boot() async {
     loading = true;
-    notifyListeners();
+    _changed();
     try {
       perm = await api.permissions();
       booted = true;
@@ -30,13 +57,17 @@ class MobileState extends ChangeNotifier {
       error = '$e';
     }
     loading = false;
-    notifyListeners();
+    _changed();
   }
 
-  Future<void> load() async {
+  Future<void>? _pendingLoad;
+  Future<void> load() =>
+      _pendingLoad ??= _load().whenComplete(() => _pendingLoad = null);
+
+  Future<void> _load() async {
     loading = true;
     error = null;
-    notifyListeners();
+    _changed();
     try {
       items = await api.query();
       perm = await api.permissions();
@@ -45,30 +76,36 @@ class MobileState extends ChangeNotifier {
     }
     loading = false;
     booted = true;
-    notifyListeners();
+    _changed();
   }
 
   Future<void> ask({bool force = false}) async {
     perm = await api.request(force: force);
-    notifyListeners();
+    _changed();
     if (perm.usable) await load();
   }
 
-  List<MediaItem> get images => items.where((e) => !e.isVideo).toList();
-  List<MediaItem> get videos => items.where((e) => e.isVideo).toList();
+  List<MediaItem> get images =>
+      _images ??= List.unmodifiable(items.where((item) => !item.isVideo));
+  List<MediaItem> get videos =>
+      _videos ??= List.unmodifiable(items.where((item) => item.isVideo));
+
   /// 实况页扫出来的 id（系统没打 is_motion 标记的也算，避免两边数字打架）
   final Set<String> motionProbed = {};
 
-  List<MediaItem> get motions =>
-      items.where((e) => e.isMotion || motionProbed.contains(e.key)).toList();
+  List<MediaItem> get motions => _motions ??= List.unmodifiable(
+    items.where((item) => item.isMotion || motionProbed.contains(item.key)),
+  );
 
   /// 实况页扫完一次就把结果记下来，首页角标和概览数字都跟着它走；
   /// 顺手存一份，下次打开不用重扫
   Future<void> setMotionProbed(Iterable<String> ids) async {
+    motionRevision++;
+    _motions = null;
     motionProbed
       ..clear()
       ..addAll(ids);
-    notifyListeners();
+    _changed();
     try {
       await api.kvSet('motionProbed', motionProbed.join(','));
     } catch (_) {}
@@ -78,8 +115,10 @@ class MobileState extends ChangeNotifier {
     try {
       final raw = await api.kvGet('motionProbed');
       if (raw.isEmpty) return;
+      motionRevision++;
+      _motions = null;
       motionProbed.addAll(raw.split(',').where((e) => e.isNotEmpty));
-      notifyListeners();
+      _changed();
     } catch (_) {}
   }
 }
@@ -90,6 +129,15 @@ class JobInfo {
   final String name;
   bool running = false;
   bool paused = false;
+  bool changing = false;
+  Completer<void>? _resume;
+  final Stopwatch _refresh = Stopwatch();
+  void wake() {
+    paused = false;
+    _resume?.complete();
+    _resume = null;
+  }
+
   bool cancelled = false;
   int done = 0;
   int total = 0;
@@ -98,18 +146,14 @@ class JobInfo {
 }
 
 extension JobHub on MobileState {
-  static final Map<String, JobInfo> _jobs = {};
-  static bool _askedNotify = false;
-
-  Map<String, JobInfo> get jobs => _jobs;
-
   JobInfo job(String key, String name) =>
-      _jobs.putIfAbsent(key, () => JobInfo(key, name));
+      jobs.putIfAbsent(key, () => JobInfo(key, name));
 
   void jobStart(String key, String name, int total) {
+    if (_disposed) return;
     final j = job(key, name)
       ..running = true
-      ..paused = false
+      ..wake()
       ..cancelled = false
       ..done = 0
       ..total = total
@@ -119,13 +163,20 @@ extension JobHub on MobileState {
       _askedNotify = true;
       api.requestNotify();
     }
-    api.jobNotify(name,
-        key == 'backup'
-            ? (total > 0 ? '共 $total 个文件 · 正在打包' : '正在打包')
-            : total > 0 ? '共 $total 张 · 切走也会继续，下拉通知栏看进度' : '正在处理 · 切走也会继续，下拉通知栏看进度',
-        done: 0, total: total);
-    notifyListeners();
-    j.toString();
+    api.jobNotify(
+      name,
+      key == 'backup'
+          ? (total > 0 ? '共 $total 个文件 · 正在打包' : '正在打包')
+          : total > 0
+          ? '共 $total 张 · 切走也会继续，下拉通知栏看进度'
+          : '正在处理 · 切走也会继续，下拉通知栏看进度',
+      done: 0,
+      total: total,
+    );
+    j._refresh
+      ..reset()
+      ..start();
+    _changed();
   }
 
   void jobProgress(String key, int done, [int? total]) {
@@ -133,12 +184,19 @@ extension JobHub on MobileState {
     if (j == null) return;
     j.done = done;
     if (total != null) j.total = total;
-    if (key == 'backup' || done % 5 == 0) {
+    if (j.paused || j.cancelled || !j.running) return;
+    if (done == j.total || j._refresh.elapsedMilliseconds >= 180) {
+      j._refresh.reset();
       final pct = j.total == 0 ? 0 : (done * 100 / j.total).round();
-      api.jobNotify(j.name,
-          key == 'backup' && done == j.total ? '正在完成 ZIP…' : '$done/${j.total} · $pct%',
-          done: done, total: j.total);
-      notifyListeners();
+      api.jobNotify(
+        j.name,
+        key == 'backup' && done == j.total
+            ? '正在完成 ZIP…'
+            : '$done/${j.total} · $pct%',
+        done: done,
+        total: j.total,
+      );
+      _changed();
     }
   }
 
@@ -146,41 +204,63 @@ extension JobHub on MobileState {
     final j = jobs[key];
     if (j == null) return;
     j.running = false;
-    j.paused = false;
-    j.note = note;
+    j.wake();
+    j.note = j.cancelled ? '已停止' : note;
     // 还有别的任务在跑就继续挂着进度条；全干完了收掉，并补一条「完成」提示
-    if (!jobs.values.any((e) => e.running)) {
-      final body = (key == 'backup' || note.contains('失败') || note.startsWith('完成'))
+    if (!jobs.values.any((job) => job.running && !job.cancelled)) {
+      final body = j.cancelled
+          ? j.note
+          : (key == 'backup' || note.contains('失败') || note.startsWith('完成'))
           ? note
           : '完成 · $note';
       api.jobNotify(j.name, body, finish: true);
     }
-    notifyListeners();
+    _changed();
   }
 
   void jobCancel(String key) {
     final j = jobs[key];
-    if (j == null) return;
+    if (j == null || !j.running || j.cancelled) return;
     j.cancelled = true;
-    j.paused = false;
+    j.wake();
     if (!jobs.values.any((e) => e.running && !e.cancelled)) {
       api.jobNotify('', '', stop: true);
     }
-    notifyListeners();
+    _changed();
   }
 
-  void jobTogglePause(String key) {
+  Future<void> jobTogglePause(String key) async {
     final j = jobs[key];
-    if (j == null || !j.running) return;
+    if (j == null || !j.running || j.cancelled || j.changing) return;
+    if (key == 'backup') {
+      j.changing = true;
+      _changed();
+      final accepted = await api.pauseBackup(!j.paused);
+      j.changing = false;
+      if (!accepted || !j.running || j.cancelled) {
+        _changed();
+        return;
+      }
+    }
     j.paused = !j.paused;
     if (j.paused) {
-      api.jobNotify(j.name, '已暂停 · ${j.done}/${j.total} · 点这里回到应用继续',
-          done: j.done, total: j.total);
+      j._resume = Completer<void>();
+      api.jobNotify(
+        j.name,
+        '已暂停 · ${j.done}/${j.total} · 点这里回到应用继续',
+        done: j.done,
+        total: j.total,
+      );
     } else {
-      api.jobNotify(j.name, '${j.done}/${j.total} · 继续中',
-          done: j.done, total: j.total);
+      j.wake();
+      api.jobNotify(
+        j.name,
+        '${j.done}/${j.total} · 继续中',
+        done: j.done,
+        total: j.total,
+      );
     }
-    notifyListeners();
+    _changed();
   }
 
   bool isPaused(String key) => jobs[key]?.paused ?? false;
@@ -190,7 +270,7 @@ extension JobHub on MobileState {
   /// 暂停时在这里等，直到继续或取消
   Future<void> waitIfPaused(String key) async {
     while (isPaused(key) && !isCancelled(key)) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await jobs[key]!._resume!.future;
     }
   }
 }

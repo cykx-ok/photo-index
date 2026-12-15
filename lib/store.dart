@@ -652,6 +652,7 @@ class AppState extends ChangeNotifier {
           jobs[k].state == JobState.unavailable)
         continue;
       await jobs.start(k);
+      if (jobs[k].state == JobState.paused) break;
     }
   }
 
@@ -864,6 +865,13 @@ class AppState extends ChangeNotifier {
       onCurrent: (path) => job.setCurrent(path),
       shouldStop: () => job.shouldStop,
     );
+    if (result.stopped) {
+      job.setCurrent(null);
+      _scanSaved = false;
+      job.finish(JobState.paused, note: '扫描已暂停 · 继续时复用已解析的文件');
+      notifyListeners();
+      return;
+    }
     final unchanged = identical(files, result.files);
     if (!unchanged) {
       files = result.files;
@@ -872,12 +880,6 @@ class AppState extends ChangeNotifier {
     }
     job.setCurrent(null);
     scanErrors = result.errors;
-    if (result.stopped) {
-      _scanSaved = false;
-      job.finish(JobState.paused);
-      notifyListeners();
-      return;
-    }
     if (!unchanged)
       _scanSaved = await _writeJson(_p('scan-cache.json'), _cache);
     final changed = result.refreshed;
@@ -896,8 +898,9 @@ class AppState extends ChangeNotifier {
       JobState.done,
       note: '${_fmtCount(files.length)} 张照片 · ${result.elapsed.inSeconds} 秒',
     );
-    if (autoAnalyze) {
-      if (changed > 0 || jobs[JobKind.similarity].state == JobState.idle) {
+    if (autoAnalyze && !job.shouldStop) {
+      if (jobs[JobKind.similarity].state == JobState.idle ||
+          (changed > 0 && jobs[JobKind.similarity].state == JobState.done)) {
         unawaited(jobs.start(JobKind.similarity));
       }
       if (jobs[JobKind.ocr].state == JobState.idle)

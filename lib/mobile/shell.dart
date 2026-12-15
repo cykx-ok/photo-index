@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/foundation.dart' show compute, kReleaseMode;
 import 'package:flutter/services.dart';
 
 import '../brand.dart';
@@ -117,6 +117,14 @@ class MobileShell extends StatefulWidget {
 
 class _MobileShellState extends State<MobileShell> {
   final _state = MobileState();
+  final _settingsKey = GlobalKey<_SettingsTabState>();
+
+  void _openTasks() {
+    setState(() => _tab = 5);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tab == 5) _settingsKey.currentState?._jumpTo(3);
+    });
+  }
   /// 验收用：--dart-define=START_TAB=2 可以直接落在某个标签页（默认 0 照片）
   /// 发布版忽略这个编译期变量，永远从照片页进。
   static final int _startTab =
@@ -163,10 +171,29 @@ class _MobileShellState extends State<MobileShell> {
           SimilarTab(state: _state),
           OcrTab(state: _state),
           LabTab(state: _state),
-          SettingsTab(state: _state),
+          SettingsTab(key: _settingsKey, state: _state),
         ],
       ),
-      bottomNavigationBar: NavigationBarTheme(
+      bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListenableBuilder(listenable: _state, builder: (context, child) {
+          final active = _state.jobs.values.where((job) => job.running && !job.cancelled);
+          if (active.isEmpty || _tab == 5) return const SizedBox.shrink();
+          final job = active.first;
+          return Material(color: _surface, child: Column(children: [
+            LinearProgressIndicator(minHeight: 3, value: job.total == 0 ? null : (job.done / job.total).clamp(0.0, 1.0)),
+            Row(children: [
+              const SizedBox(width: 16),
+              Expanded(child: InkWell(onTap: _openTasks, child: Text(
+                '${job.name} · ${job.paused ? "已暂停" : job.total == 0 ? "处理中" : "${job.done}/${job.total}"}${active.length > 1 ? "  +${active.length - 1}" : ""}',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _textPri, fontSize: 13, fontWeight: FontWeight.w600)))),
+              if (job.key != 'backup' || job.total > 0 && (job.paused || job.done < job.total))
+                IconButton(tooltip: job.paused ? '继续任务' : '暂停任务', onPressed: job.changing ? null : () => _state.jobTogglePause(job.key),
+                  icon: Icon(job.paused ? Icons.play_arrow_rounded : Icons.pause_rounded, color: _accent)),
+              IconButton(tooltip: '查看任务', onPressed: _openTasks, icon: const Icon(Icons.chevron_right_rounded)),
+            ]),
+          ]));
+        }),
+        NavigationBarTheme(
         data: NavigationBarThemeData(
           backgroundColor: _surface,
           indicatorColor: _accent.withValues(alpha: 0.18),
@@ -187,7 +214,7 @@ class _MobileShellState extends State<MobileShell> {
           ),
         ),
         child: NavigationBar(
-          height: 62,
+          height: 68,
           selectedIndex: _tab,
           onDestinationSelected: (i) => setState(() => _tab = i),
           destinations: const [
@@ -212,8 +239,8 @@ class _MobileShellState extends State<MobileShell> {
               label: '文字',
             ),
             NavigationDestination(
-              icon: Icon(Icons.science_outlined),
-              selectedIcon: Icon(Icons.science),
+              icon: Icon(Icons.motion_photos_on_outlined),
+              selectedIcon: Icon(Icons.motion_photos_on_rounded),
               label: '实况',
             ),
             NavigationDestination(
@@ -223,7 +250,7 @@ class _MobileShellState extends State<MobileShell> {
             ),
           ],
         ),
-      ),
+      )]),
     );
   }
 }
@@ -249,12 +276,12 @@ class _PageHeader extends StatelessWidget {
                   title,
                   style: TextStyle(
                     color: _textPri,
-                    fontSize: 19,
+                    fontSize: 22,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text(subtitle, style: TextStyle(color: _textSec, fontSize: 12)),
+                Text(subtitle, style: TextStyle(color: _textSec, fontSize: 13, height: 1.4)),
               ],
             ),
           ),
@@ -366,6 +393,10 @@ class _JobControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(listenable: state, builder: (context, child) => _controls());
+  }
+
+  Widget _controls() {
     final j = state.jobs[jobKey];
     if (j == null || !j.running) return const SizedBox.shrink();
     return Padding(
@@ -374,17 +405,17 @@ class _JobControls extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              j.paused ? '已暂停 · 当前这张做完就停' : '可以切走或锁屏，后台接着跑',
+              j.cancelled ? '正在停止…' : j.paused ? '已暂停 · 当前批次结束后停下' : '切换页面不影响进度',
               style: TextStyle(color: _textSec, fontSize: 11),
             ),
           ),
           TextButton(
-            onPressed: () => state.jobTogglePause(jobKey),
+            onPressed: j.cancelled ? null : () => state.jobTogglePause(jobKey),
             child: Text(j.paused ? '继续' : '暂停',
                 style: const TextStyle(fontSize: 12)),
           ),
           TextButton(
-            onPressed: () => state.jobCancel(jobKey),
+            onPressed: j.cancelled ? null : () => state.jobCancel(jobKey),
             child: const Text('停止', style: TextStyle(fontSize: 12)),
           ),
         ],
@@ -467,7 +498,7 @@ class _SimilarTabState extends State<SimilarTab> {
         final i = cursor++;
         if (i >= images.length) return;
         final it = images[i];
-        final h = await dHash(state.api, it);
+        final h = state.hashes[it.key] ?? await dHash(state.api, it);
         if (h != null) {
           hashes[it.key] = h;
           byKey[it.key] = it;
@@ -479,12 +510,17 @@ class _SimilarTabState extends State<SimilarTab> {
     }
 
     await Future.wait([for (var k = 0; k < 4; k++) worker()]);
-    state.jobEnd('similar', '${_exact.length + _similar.length} 组');
-    state.hashes
-      ..clear()
-      ..addAll(hashes); // 留给大图页「找相似」
-
-    final raw = clusterHashes(hashes);
+    if (identical(images, state.images)) state.hashes.addAll(hashes);
+    await state.waitIfPaused('similar');
+    final raw = state.isCancelled('similar')
+        ? const <List<String>>[]
+        : await compute(clusterHashes, hashes);
+    await state.waitIfPaused('similar');
+    if (state.isCancelled('similar')) {
+      state.jobEnd('similar');
+      if (mounted) setState(() { _running = false; _note = '已停止'; });
+      return;
+    }
     final exact = <List<MediaItem>>[];
     final similar = <List<MediaItem>>[];
     for (final g in raw) {
@@ -512,6 +548,7 @@ class _SimilarTabState extends State<SimilarTab> {
     }
     exact.sort((a, b) => b.length.compareTo(a.length));
     similar.sort((a, b) => b.length.compareTo(a.length));
+    state.jobEnd('similar', '${exact.length + similar.length} 组');
     if (!mounted) return;
     setState(() {
       _exact = exact;
@@ -1055,6 +1092,8 @@ class _LabTabState extends State<LabTab> {
   MediaItem? _pickVideo;
 
   Future<void> _scan() async {
+    if (_scanning || _working) return;
+    setState(() => _scanning = true);
     final state = widget.state;
     if (!state.booted) await state.boot();
     var images = state.images;
@@ -1062,19 +1101,22 @@ class _LabTabState extends State<LabTab> {
       await state.load();
       images = state.images;
     }
+    if (!mounted) return;
     setState(() {
-      _scanning = true;
       _done = 0;
       _total = images.length;
       _found.clear();
       _note = null;
       _log.clear();
     });
+    state.jobStart('motion', '扫描实况', images.length);
     for (final it in images) {
+      await state.waitIfPaused('motion');
+      if (state.isCancelled('motion')) break;
       // 先看头部的 XMP（真机实况都在这里），再退回看尾部 2MB 里有没有 MP4 头
       final head = await state.api.tail(it, n: 262144);
       var isMotion = hasMotionHead(head) || hasMotionTail(head);
-      if (!isMotion) {
+      if (!isMotion && it.size > 262144) {
         final tail = await state.api.tail(it, n: 2097152);
         isMotion = hasMotionTail(tail);
       }
@@ -1083,17 +1125,20 @@ class _LabTabState extends State<LabTab> {
         final all = await state.api.readBytes(it);
         isMotion = all != null && findVideoStart(all) != null;
       }
-      if (isMotion) {
-        _found.add(it);
-        if (mounted) setState(() {});
-      }
+      if (isMotion) _found.add(it);
       _done++;
-      if (mounted && _done % 4 == 0) setState(() {});
+      state.jobProgress('motion', _done);
+      if (mounted && _done % 12 == 0) setState(() {});
     }
+    state.jobEnd('motion', '找到 ${_found.length} 张实况');
     if (!mounted) return;
     setState(() {
       _scanning = false;
-      if (_found.isEmpty) {
+      if (state.isCancelled('motion')) {
+        _found.clear();
+        _note = '扫描已停止，原有实况索引未改变';
+      } else if (_found.isEmpty) {
+        state.setMotionProbed(const []);
         _note = '这 ${images.length} 张照片里没找到带视频的实况文件';
       } else {
         _found.sort((a, b) => b.dateMs.compareTo(a.dateMs));
@@ -1141,15 +1186,21 @@ class _LabTabState extends State<LabTab> {
       _total = _found.length;
       _log.clear();
     });
+    final state = widget.state;
+    state.jobStart('split', '拆开实况', _total);
     for (final it in List<MediaItem>.from(_found)) {
+      await state.waitIfPaused('split');
+      if (state.isCancelled('split')) break;
       await _splitOne(it);
       _done++;
+      state.jobProgress('split', _done);
       if (mounted) setState(() {});
     }
+    state.jobEnd('split');
     if (!mounted) return;
     setState(() {
       _working = false;
-      _log.insert(0, '完成：${_found.length} 张都拆到「${outPlace('实况')}」');
+      _log.insert(0, state.isCancelled('split') ? '已停止 · 已处理 $_done 张' : '已处理 $_done 张 · 请核对下方写入结果');
     });
   }
 
@@ -1356,6 +1407,8 @@ class _LabTabState extends State<LabTab> {
                     : (_found.isEmpty ? _scan : _splitAll),
               ),
             ),
+            if (_scanning || _working)
+              _JobControls(state: state, jobKey: _scanning ? 'motion' : 'split'),
             if (_scanning || _working)
               _Progress(
                   done: _done,
@@ -2277,6 +2330,7 @@ class _SettingsTabState extends State<SettingsTab> {
           Text(
               !_androidBackup ? '正在打包…' : _backupCancelling
                   ? '正在取消，请等待当前读写结束…'
+                  : state.isPaused('backup') ? '备份已暂停 · $_done/$_total 个文件'
                   : _done == _total ? '正在完成 ZIP…'
                   : '已打包 $_done/$_total 个文件 · 已读取 ${_size(_backupBytes)}',
               style: TextStyle(color: _textSec, fontSize: 12),
@@ -2293,7 +2347,11 @@ class _SettingsTabState extends State<SettingsTab> {
                 ),
                 const SizedBox(width: 8),
                 TextButton(
-                  onPressed: _backupCancelling || _done == _total ? null : _cancelBackup,
+                  onPressed: _backupCancelling || state.jobs['backup']?.changing == true || (_done == _total && !state.isPaused('backup')) ? null : () => state.jobTogglePause('backup'),
+                  child: Text(state.isPaused('backup') ? '继续备份' : '暂停备份'),
+                ),
+                TextButton(
+                  onPressed: _backupCancelling || (_done == _total && !state.isPaused('backup')) ? null : _cancelBackup,
                   child: const Text('取消备份'),
                 ),
               ],
@@ -2506,6 +2564,8 @@ class _SettingsTabState extends State<SettingsTab> {
       ['similar', '相似照片分析'],
       ['ocr', '文字识别'],
       ['thumbs', '缩略图缓存'],
+      ['motion', '扫描实况'],
+      ['split', '拆开实况'],
       ['export', '导出压缩副本'],
       ['backup', '本地照片备份'],
     ];
@@ -2531,7 +2591,7 @@ class _SettingsTabState extends State<SettingsTab> {
                         : (!j.running
                             ? '${j.note.isEmpty ? "空闲" : j.note}'
                                 '${total > 0 ? " · $done/$total" : ""}'
-                            : '${j.paused ? "已暂停" : "进行中"} · $done/$total · $pct%'),
+                            : '${j.cancelled ? "正在停止" : j.paused ? "已暂停" : "进行中"}${total > 0 ? " · $done/$total · $pct%" : ""}'),
                     style: TextStyle(
                         color: (j?.running ?? false) ? _accent : _textSec,
                         fontSize: 10.5),
@@ -2539,14 +2599,14 @@ class _SettingsTabState extends State<SettingsTab> {
                 ],
               ),
             ),
-            if (j != null && j.running && e[0] != 'backup') ...[
+            if (j != null && j.running && !j.cancelled && (j.key != 'backup' || _androidBackup && !_backupCancelling && (j.paused || done < total))) ...[
               TextButton(
-                onPressed: () => state.jobTogglePause(e[0]),
+                onPressed: j.changing ? null : () => state.jobTogglePause(e[0]),
                 child: Text(j.paused ? '继续' : '暂停',
                     style: const TextStyle(fontSize: 11.5)),
               ),
               TextButton(
-                onPressed: () => state.jobCancel(e[0]),
+                onPressed: j.key == 'backup' ? _cancelBackup : () => state.jobCancel(e[0]),
                 child: const Text('取消', style: TextStyle(fontSize: 11.5)),
               ),
             ],
@@ -2564,7 +2624,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   fontSize: 13.5,
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
-          Text('人脸、相似、文字、缩略图、导出都能暂停；暂停后当前这一张做完就停。',
+          Text('暂停后不再开始下一批。继续时请保持应用开启。',
               style: TextStyle(color: _textSec, fontSize: 10.5, height: 1.5)),
           ...rows,
         ],
@@ -2862,11 +2922,11 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: _surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _textPri.withValues(alpha: 0.07)),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _textPri.withValues(alpha: 0.09)),
       ),
       child: child,
     );
@@ -2898,7 +2958,6 @@ class _PeopleTabState extends State<PeopleTab> {
   Map<String, dynamic>? _engine;
   bool _hideShots = true; // 截图里的人物默认不显示（游戏角色、表情包）
   int _shotsHidden = 0;
-  int _elapsedMs = 0;
 
   /// 最近一次的人脸记录（拆组时要用原始特征重算）
   List<FaceRec> _recs = const [];
@@ -3314,7 +3373,6 @@ class _PeopleTabState extends State<PeopleTab> {
       _noFace = 0;
       _faceCount = 0;
       _shotsHidden = shots.length;
-      _elapsedMs = 0;
     });
     state.jobStart('face', '识别人脸', work.length);
     final sw = Stopwatch()..start();
@@ -3391,7 +3449,6 @@ class _PeopleTabState extends State<PeopleTab> {
       _faceCount = recs.length;
       _recs = recs;
       _groups = groups;
-      _elapsedMs = sw.elapsedMilliseconds;
       _note = '扫了 ${work.length} 张，找到 $_faceCount 张脸，'
           '出现 ≥$kClusterMinSize 次的人 ${groups.length} 位'
           '${_noFace > 0 ? '；$_noFace 张没人脸' : ''}'

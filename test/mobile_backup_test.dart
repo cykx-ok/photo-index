@@ -49,7 +49,7 @@ void main() {
       calls.add(call);
       return switch (call.method) {
         'backupZip' => await response(),
-        'share' || 'cancelBackup' => true,
+        'share' || 'cancelBackup' || 'pauseBackup' => true,
         'permissions' || 'requestPermission' => {
           'granted': permission.granted,
           'partial': permission.partial,
@@ -168,6 +168,11 @@ void main() {
     response = () => result.future;
     await openBackup(tester);
     await start(tester);
+    for (final action in ['暂停备份', '继续备份', '暂停备份']) {
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+    expect(calls.where((call) => call.method == 'pauseBackup').map((call) => call.arguments['paused']), [true, false, true]);
     await tester.tap(find.text('取消备份'));
     await tester.pumpAndSettle();
     expect(find.textContaining('正在取消'), findsOneWidget);

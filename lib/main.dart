@@ -15,11 +15,20 @@ void main() => runApp(const PhotoIndexApp());
 
 ThemeData _desktopTheme(Brightness brightness) {
   final colors = seaColors(brightness);
-  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
   return ThemeData(
     colorScheme: colors,
     useMaterial3: true,
     scaffoldBackgroundColor: colors.surface,
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      linearTrackColor: colors.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true, fillColor: colors.surfaceContainerLow,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: colors.primary, width: 1.5)),
+    ),
     dividerTheme: DividerThemeData(color: colors.outlineVariant.withValues(alpha: 0.5), thickness: 1),
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: shape)),
     outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(shape: shape, side: BorderSide(color: colors.outlineVariant))),
@@ -125,7 +134,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
       _jobStates[job.kind] = job.state;
       transitioned = true;
     }
-    if (transitioned || const {Section.tasks, Section.export, Section.similar}.contains(appState.section)) {
+    if (transitioned || const {Section.export, Section.similar}.contains(appState.section)) {
       _rebuild();
     }
   }
@@ -608,8 +617,8 @@ class _Sidebar extends StatelessWidget {
           contentPadding: const EdgeInsets.symmetric(horizontal: 12),
           horizontalTitleGap: 10,
           minLeadingWidth: 22,
-          selectedTileColor: scheme.primary.withValues(alpha: 0.12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+          selectedTileColor: scheme.primaryContainer,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           leading: Icon(icon, size: 20, color: selected ? scheme.primary : scheme.onSurfaceVariant),
           title: Text(label, style: TextStyle(fontSize: 14, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
           trailing: job?.isRunning == true
@@ -660,9 +669,33 @@ class _Sidebar extends StatelessWidget {
               item(Section.export, Icons.cloud_upload_outlined, '导出与备份', null),
               item(Section.lab, Icons.science_rounded, '实况互转', null),
               const Divider(indent: 20, endIndent: 20, height: 24),
-              item(Section.tasks, Icons.pending_actions_rounded, '任务', null),
+              item(Section.tasks, Icons.pending_actions_rounded, '任务', jobs.anyRunning ? '${jobs.all.where((job) => job.isRunning).length}' : null),
             ]),
           ),
+          ListenableBuilder(listenable: jobs, builder: (context, child) {
+            final current = jobs.all.where((job) => job.isRunning).firstOrNull ??
+                jobs.all.where((job) => job.state == JobState.paused).firstOrNull;
+            if (current == null || appState.section == Section.tasks) return const SizedBox.shrink();
+            final paused = !current.isRunning;
+            return Container(
+              margin: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+              padding: const EdgeInsets.fromLTRB(12, 6, 6, 12),
+              decoration: BoxDecoration(color: scheme.surfaceContainerLowest, borderRadius: BorderRadius.circular(16)),
+              child: Column(children: [
+                Row(children: [
+                  Expanded(child: InkWell(onTap: () => appState.goTo(Section.tasks), child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(current.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      Text(paused ? '已暂停' : current.stopRequested ? '正在暂停…' : current.total > 0 ? '${current.done} / ${current.total}' : '准备中…', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ]))),
+                  IconButton(tooltip: paused ? '继续任务' : '暂停任务',
+                    onPressed: paused ? () => jobs.start(current.kind) : current.stopRequested ? null : () => jobs.pause(current.kind),
+                    icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded, color: scheme.primary)),
+                ]),
+                LinearProgressIndicator(value: !paused && current.total == 0 ? null : current.progress),
+              ]),
+            );
+          }),
           const Divider(height: 1),
           Row(children: [
             Expanded(child: item(Section.settings, Icons.settings_outlined, '设置', null)),
@@ -855,21 +888,21 @@ class _TasksViewState extends State<_TasksView> {
       JobKind.similarity: Icons.photo_library_outlined,
       JobKind.ocr: Icons.text_fields_rounded,
       JobKind.thumbs: Icons.photo_size_select_large_rounded,
+      JobKind.export: Icons.drive_folder_upload_outlined,
     };
+    return ListenableBuilder(listenable: jobs, builder: (context, child) {
     final running = JobKind.values.where((k) => jobs[k].isRunning).toList();
     // 正在处理的那张图：取第一个有“当前文件”的运行中任务
     final active = running.where((k) => jobs[k].current != null).toList();
     final speed = running.fold<double>(0, (s, k) => s + (jobs[k].rate ?? 0));
 
-    return ListenableBuilder(
-      listenable: jobs,
-      builder: (context, _) => ListView(
+    return ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
         children: [
           Row(children: [
-            const Expanded(
-              child: Text('所有耗时的工作都在后台进行，可以随时暂停。关掉应用也不会丢失进度。',
-                  style: TextStyle(fontSize: 13)),
+            Expanded(
+              child: Text('${running.length} 项进行中  ·  ${jobs.all.where((job) => job.state == JobState.paused).length} 项已暂停',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             ),
             if (running.isNotEmpty) ...[
               const SizedBox(width: 12),
@@ -936,7 +969,8 @@ class _TasksViewState extends State<_TasksView> {
                   key: ValueKey('jobcard-${kind.name}'),
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(color: scheme.surfaceContainerLow, borderRadius: BorderRadius.circular(16)),
+                  decoration: BoxDecoration(color: scheme.surfaceContainerLowest, borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: (isRunning ? scheme.primary : errored ? scheme.error : scheme.outlineVariant).withValues(alpha: 0.55))),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
                       SizedBox(
@@ -979,7 +1013,7 @@ class _TasksViewState extends State<_TasksView> {
                       ),
                       const SizedBox(width: 12),
                       if (isRunning)
-                        OutlinedButton.icon(onPressed: () => jobs.pause(kind), icon: const Icon(Icons.pause_rounded, size: 18), label: const Text('暂停'))
+                        OutlinedButton.icon(onPressed: job.stopRequested ? null : () => jobs.pause(kind), icon: const Icon(Icons.pause_rounded, size: 18), label: Text(job.stopRequested ? '正在暂停' : '暂停'))
                       else if (errored)
                         FilledButton.icon(onPressed: () => jobs.start(kind), icon: const Icon(Icons.refresh_rounded, size: 18), label: const Text('重试'))
                       else if (paused)
@@ -989,7 +1023,7 @@ class _TasksViewState extends State<_TasksView> {
                       else if (done)
                         TextButton(onPressed: () => jobs.start(kind), child: const Text('重新运行')),
                     ]),
-                    if (isRunning && job.total > 0) ...[
+                    if ((isRunning || paused) && job.total > 0) ...[
                       const SizedBox(height: 14),
                       ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: job.progress, minHeight: 6)),
                     ],
@@ -1017,8 +1051,8 @@ class _TasksViewState extends State<_TasksView> {
               },
             ),
         ],
-      ),
-    );
+      );
+    });
   }
 }
 

@@ -213,11 +213,16 @@ Future<ScanResult> scanDirectory(
   final sw = Stopwatch()..start();
   final files = <MediaFile>[];
   int errors = 0, cacheHits = 0, refreshed = 0;
+  ScanResult interrupted() => ScanResult(
+    files: previousFiles ?? files, elapsed: sw.elapsed, errors: errors,
+    root: rootPath, cacheHits: cacheHits, refreshed: refreshed, stopped: true,
+  );
 
   // 一次遍历收集所有媒体文件；文件名集合用于配对检测（iOS Live Photo）
   final companionPaths = <String, String?>{};
   final mediaPaths = <String>[];
   await for (final entity in root.list(recursive: true, followLinks: false)) {
+    if (shouldStop?.call() ?? false) return interrupted();
     if (entity is! File) continue;
     final suffix = _ext(entity.path);
     if (!_imageExts.contains(suffix) && !_videoExts.contains(suffix)) continue;
@@ -230,13 +235,14 @@ Future<ScanResult> scanDirectory(
     }
   }
   final total = mediaPaths.length;
+  onProgress?.call(0, total);
 
   // 并发取所有文件的大小和修改时间
   final stats = <String, FileStat>{};
   const statBatch = 64;
   for (int i = 0; i < total; i += statBatch) {
-    if (shouldStop?.call() ?? false) break;
-    final batch = mediaPaths.skip(i).take(statBatch).toList();
+    if (shouldStop?.call() ?? false) return interrupted();
+    final batch = mediaPaths.sublist(i, (i + statBatch).clamp(0, total));
     await Future.wait(
       batch.map((p) async {
         try {
@@ -292,6 +298,10 @@ Future<ScanResult> scanDirectory(
   final pending = <String>[];
   final newCache = <String, Map<String, dynamic>>{};
   for (final p in mediaPaths) {
+    if ((cacheHits + pending.length) % 1024 == 0) {
+      await Future<void>.delayed(Duration.zero);
+      if (shouldStop?.call() ?? false) return interrupted();
+    }
     final s = stats[p];
     if (s == null) continue;
     final c = cache?[p];
@@ -357,7 +367,7 @@ Future<ScanResult> scanDirectory(
 
   for (int bi = 0; bi < pending.length; bi += batchSize) {
     if (shouldStop?.call() ?? false) break;
-    final batch = pending.skip(bi).take(batchSize).toList();
+    final batch = pending.sublist(bi, (bi + batchSize).clamp(0, pending.length));
     onCurrent?.call(batch.first);
     final results = await Future.wait<MediaFile?>(batch.map(_buildItem));
     for (int k = 0; k < results.length; k++) {
@@ -371,16 +381,21 @@ Future<ScanResult> scanDirectory(
       }
     }
     done += batch.length;
-    onProgress?.call((cacheHits + done).clamp(0, total), total);
+    onProgress?.call((total + 4 * (cacheHits + done)) ~/ 5, total);
   }
 
-  sw.stop();
+  if (shouldStop?.call() ?? false) {
+    cache?.addAll(newCache);
+    return interrupted();
+  }
   files.sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
   if (cache != null) {
     cache
       ..clear()
       ..addAll(newCache);
   }
+  onProgress?.call(total, total);
+  sw.stop();
   return ScanResult(
     files: files,
     elapsed: sw.elapsed,

@@ -21,7 +21,26 @@ internal class BackupTransaction {
     private enum class Phase { WRITING, CANCELLED, PUBLISHING }
     private val phase = AtomicReference(Phase.WRITING)
 
-    fun cancel(): Boolean = phase.compareAndSet(Phase.WRITING, Phase.CANCELLED)
+    private val gate = Object()
+    private var paused = false
+
+    fun setPaused(value: Boolean): Boolean = synchronized(gate) {
+        if (phase.get() != Phase.WRITING) return@synchronized false
+        paused = value
+        if (!value) gate.notifyAll()
+        true
+    }
+
+    fun cancel(): Boolean = synchronized(gate) {
+        val accepted = phase.compareAndSet(Phase.WRITING, Phase.CANCELLED)
+        gate.notifyAll()
+        accepted
+    }
+
+    fun checkpoint(): Boolean = synchronized(gate) {
+        while (paused && !isCancelled()) gate.wait()
+        isCancelled()
+    }
     fun isCancelled(): Boolean = phase.get() == Phase.CANCELLED
 
     fun <Result> run(write: () -> Result, publish: () -> Boolean, discard: () -> Unit): Result {
@@ -29,7 +48,11 @@ internal class BackupTransaction {
         try {
             if (isCancelled()) throw BackupProblem("backup_cancelled")
             val result = write()
-            if (!phase.compareAndSet(Phase.WRITING, Phase.PUBLISHING)) throw BackupProblem("backup_cancelled")
+            synchronized(gate) {
+                if (checkpoint() || !phase.compareAndSet(Phase.WRITING, Phase.PUBLISHING)) {
+                    throw BackupProblem("backup_cancelled")
+                }
+            }
             published = publish()
             if (!published) throw BackupProblem("backup_write")
             return result

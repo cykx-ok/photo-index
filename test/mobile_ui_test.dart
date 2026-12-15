@@ -56,6 +56,20 @@ void main() {
 
   tearDown(() => messenger.setMockMethodCallHandler(_m, null));
 
+  testWidgets('搜索无匹配时可一次恢复完整图库', (tester) async {
+    await tester.pumpWidget(const MobileApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '不存在的文件名');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    expect(find.text('这里没有符合条件的内容'), findsOneWidget);
+    await tester.tap(find.text('清除筛选'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SliverGrid), findsWidgets);
+    expect(find.byType(TextField), findsNothing);
+  });
+
   testWidgets('网格能渲染、按天分组、视频有时长、点开进查看器', (tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;

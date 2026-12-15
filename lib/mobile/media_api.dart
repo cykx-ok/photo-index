@@ -376,6 +376,16 @@ class MediaApi {
     }
   }
 
+  Future<bool> pauseBackup(bool paused) async {
+    try {
+      return await _ch.invokeMethod<bool>('pauseBackup', {'paused': paused}) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<bool> cancelBackup() async {
     try {
       return await _ch.invokeMethod<bool>('cancelBackup') ?? false;

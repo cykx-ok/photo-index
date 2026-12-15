@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
 
@@ -60,6 +61,33 @@ class _HomePageState extends State<HomePage> {
   String? _bucket;
   String _query = '';
   bool _searching = false;
+  Timer? _searchDebounce;
+  Object? _filterKey;
+  List<MediaItem> _filtered = const [];
+  List<int> _years = const [];
+  Map<DateTime, List<MediaItem>> _days = const {};
+
+  void _updateSearch(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) setState(() => _query = value.trim());
+    });
+  }
+
+  bool get _hasFilters => _dayOnly != null || _bucket != null ||
+      _filter != MediaFilter.all || _query.isNotEmpty;
+
+  void _clearFilters() {
+    _searchDebounce?.cancel();
+    _searchCtrl.clear();
+    setState(() {
+      _dayOnly = null;
+      _bucket = null;
+      _filter = MediaFilter.all;
+      _query = '';
+      _searching = false;
+    });
+  }
 
   /// 手势缩放出来的列数；null = 按屏宽自动
   int? _cols;
@@ -88,7 +116,6 @@ class _HomePageState extends State<HomePage> {
 
   /// 捏合开始时的列数基准
   int _pinchBase = 0;
-  bool _pinching = false;
 
   bool _selectMode = false;
   final Map<String, MediaItem> _selected = {};
@@ -107,9 +134,13 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  int _motionRevision = -1;
   void _syncFromState() {
     final s = widget.state!;
     if (!mounted) return;
+    if (_motionRevision == s.motionRevision && identical(_all, s.items) &&
+        _perm == s.perm && _booted == s.booted && _loading == s.loading && _error == s.error) return;
+    _motionRevision = s.motionRevision;
     setState(() {
       _perm = s.perm;
       _booted = s.booted;
@@ -121,6 +152,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     if (widget.state != null) widget.state!.removeListener(_syncFromState);
     _searchCtrl.dispose();
     super.dispose();
@@ -135,6 +167,7 @@ class _HomePageState extends State<HomePage> {
     setState(() => _loading = true);
     try {
       final p = await _api.permissions();
+      if (!mounted) return;
       if (!p.usable) {
         setState(() {
           _perm = p;
@@ -145,6 +178,7 @@ class _HomePageState extends State<HomePage> {
       }
       await _load();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = '$e';
         _loading = false;
@@ -196,13 +230,15 @@ class _HomePageState extends State<HomePage> {
   }
 
   List<MediaItem> get _visible {
+    final key = (_all, _dayOnly, _filter, _bucket, _query, _motionRevision);
+    if (_filterKey == key) return _filtered;
     Iterable<MediaItem> list = _all;
     if (_dayOnly != null) {
       final d0 = _dayOnly!;
       list = list.where((e) {
         final d = e.date;
         return d.year == d0.year && d.month == d0.month && d.day == d0.day;
-      }).toList();
+      });
     }
     switch (_filter) {
       case MediaFilter.all:
@@ -223,7 +259,12 @@ class _HomePageState extends State<HomePage> {
       final q = _query.toLowerCase();
       list = list.where((e) => e.name.toLowerCase().contains(q));
     }
-    return list.toList();
+    _filtered = list.toList();
+    _days = _groupByDay(_filtered);
+    _years = _days.keys.map((day) => day.year).toSet().toList()
+      ..sort((first, second) => second.compareTo(first));
+    _filterKey = key;
+    return _filtered;
   }
 
   void _toggleSelect(MediaItem item) {
@@ -255,8 +296,7 @@ class _HomePageState extends State<HomePage> {
       return _PermissionScreen(onAsk: () => _askPermission());
     }
     final visible = _visible;
-    final years = visible.map((e) => e.date.year).toSet().toList()
-      ..sort((a, b) => b.compareTo(a));
+    final years = _years;
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -265,7 +305,7 @@ class _HomePageState extends State<HomePage> {
             _TopBar(
               total: _all.length,
               filter: _filter,
-              motionCount: _all
+              motionCount: widget.state?.motions.length ?? _all
                   .where(
                     (e) =>
                         e.isMotion ||
@@ -281,12 +321,13 @@ class _HomePageState extends State<HomePage> {
                 setState(() {
                   _searching = !_searching;
                   if (!_searching) {
+                    _searchDebounce?.cancel();
                     _query = '';
                     _searchCtrl.clear();
                   }
                 });
               },
-              onSearch: (v) => setState(() => _query = v.trim()),
+              onSearch: _updateSearch,
               onPickBucket: _pickBucket,
               dayOnly: _dayOnly,
               onPickDate: _pickDate,
@@ -329,7 +370,6 @@ class _HomePageState extends State<HomePage> {
                         return GestureDetector(
                           onScaleStart: (_) {
                             _pinchBase = cols;
-                            _pinching = true;
                           },
                           onScaleUpdate: (d) {
                             if (d.pointerCount < 2) return;
@@ -341,7 +381,6 @@ class _HomePageState extends State<HomePage> {
                             if (next != _cols && mounted)
                               setState(() => _cols = next);
                           },
-                          onScaleEnd: (_) => _pinching = false,
                           child: CustomScrollView(
                             physics: const AlwaysScrollableScrollPhysics(),
                             slivers: _buildSlivers(visible, cols, sidePad),
@@ -530,20 +569,22 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 10),
               Text(
-                _query.isNotEmpty ||
-                        _bucket != null ||
-                        _filter != MediaFilter.all
+                _hasFilters
                     ? '这里没有符合条件的内容'
                     : '这里还没有照片',
                 style: TextStyle(color: _textSec, fontSize: 14),
               ),
+              if (_hasFilters)
+                TextButton.icon(onPressed: _clearFilters,
+                    icon: const Icon(Icons.filter_alt_off_outlined),
+                    label: const Text('清除筛选')),
             ],
           ),
         ),
       ];
     }
 
-    final days = _groupByDay(visible);
+    final days = _days;
     final slivers = <Widget>[];
     int? lastYear;
     for (final entry in days.entries) {
@@ -642,7 +683,9 @@ class _HomePageState extends State<HomePage> {
     Navigator.of(context).push(
       PageRouteBuilder(
         opaque: true,
-        transitionDuration: const Duration(milliseconds: 160),
+        transitionDuration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 160),
         pageBuilder: (_, a, __) => PhotoViewerPage(
           items: list,
           index: index,
@@ -800,6 +843,7 @@ class _TopBar extends StatelessWidget {
                         ),
                       _TopIcon(
                         icon: Icons.search_rounded,
+                        tip: '搜索',
                         onTap: onToggleSearch,
                       ),
                       _TopIcon(
@@ -1685,16 +1729,21 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
   }
 
   /// 用整本相册的画面指纹找相似：命中阈值 12/64 位，按距离再按时间排
+  final Map<String, int> _viewerHashes = {};
+
   Future<void> _findSimilar(MediaItem it) async {
     final pool =
         widget.state?.images ?? widget.items.where((e) => !e.isVideo).toList();
     final total = pool.length;
     final progress = ValueNotifier<int>(0);
+    final hashes = widget.state?.hashes ?? _viewerHashes;
     var cancelled = false;
-    showDialog<void>(
+    Completer<void>? resume;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => StatefulBuilder(builder: (context, redraw) => AlertDialog(
         backgroundColor: _surface,
         content: ValueListenableBuilder<int>(
           valueListenable: progress,
@@ -1703,7 +1752,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '正在算画面指纹 $v / $total',
+                '${resume == null ? "正在算画面指纹" : "已暂停"} $v / $total',
                 style: TextStyle(color: _textPri, fontSize: 13),
               ),
               const SizedBox(height: 10),
@@ -1712,6 +1761,18 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                 minHeight: 3,
               ),
               const SizedBox(height: 12),
+              FilledButton.tonalIcon(
+                onPressed: () => redraw(() {
+                  if (resume == null) {
+                    resume = Completer<void>();
+                  } else {
+                    resume!.complete();
+                    resume = null;
+                  }
+                }),
+                icon: Icon(resume == null ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                label: Text(resume == null ? '暂停' : '继续'),
+              ),
               TextButton(
                 onPressed: () {
                   cancelled = true;
@@ -1722,24 +1783,38 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
             ],
           ),
         ),
-      ),
+      )),
     );
+    final dialog = navigator.push(route).whenComplete(() {
+      cancelled = true;
+      resume?.complete();
+    });
 
+    try {
     for (var i = 0; i < pool.length; i++) {
-      if (cancelled) return;
+      if (resume != null) await resume!.future;
+      if (cancelled || !mounted) return;
       final p = pool[i];
-      if (!globalHashes.containsKey(p.key)) {
+      if (!hashes.containsKey(p.key)) {
         final h = await dHash(widget.api, p);
-        if (h != null) globalHashes[p.key] = h;
+        if (h != null) hashes[p.key] = h;
       }
       if (i % 3 == 0) progress.value = i + 1;
     }
+    if (resume != null) await resume!.future;
+    if (cancelled || !mounted) return;
     progress.value = total;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else if (route.isActive) {
+      navigator.removeRoute(route);
+    }
+    } finally {
+      unawaited(dialog.then((_) => route.completed).then((_) => progress.dispose()));
+    }
     if (!mounted) return;
-    Navigator.of(context, rootNavigator: true).pop();
-    progress.dispose();
 
-    final base = globalHashes[it.key];
+    final base = hashes[it.key];
     if (base == null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('这张读不出画面指纹')));
@@ -1749,7 +1824,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     final dist = <String, int>{};
     for (final p in pool) {
       if (p.key == it.key) continue;
-      final h = globalHashes[p.key];
+      final h = hashes[p.key];
       if (h == null) continue;
       final d = hamming(base, h);
       if (d <= 12) {

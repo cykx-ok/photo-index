@@ -80,13 +80,7 @@ List<List<String>> clusterHashes(Map<String, int> hashes, {int maxDist = 8}) {
   if (keys.length < 2) return const [];
 
   final idx = List.generate(4, (_) => <int, List<String>>{});
-  for (final k in keys) {
-    final v = hashes[k]!;
-    for (var q = 0; q < 4; q++) {
-      final part = (v >> (48 - q * 16)) & 0xFFFF;
-      (idx[q][part] ??= <String>[]).add(k);
-    }
-  }
+  final representatives = <int, String>{};
 
   final parent = <String, String>{for (final k in keys) k: k};
   String find(String x) {
@@ -111,16 +105,22 @@ List<List<String>> clusterHashes(Map<String, int> hashes, {int maxDist = 8}) {
 
   for (final k in keys) {
     final v = hashes[k]!;
+    final previous = representatives[v];
+    if (previous != null) {
+      union(previous, k);
+      continue;
+    }
+    representatives[v] = k;
     final cands = <String>{};
     for (var q = 0; q < 4; q++) {
       final part = (v >> (48 - q * 16)) & 0xFFFF;
-      for (final alt in nearKeys(part, 2)) {
+      for (final alt in nearKeys(part, maxDist ~/ 4)) {
         final list = idx[q][alt];
         if (list != null) cands.addAll(list);
       }
+      (idx[q][part] ??= <String>[]).add(k);
     }
     for (final c in cands) {
-      if (c == k) continue;
       if (hamming(v, hashes[c]!) <= maxDist) union(k, c);
     }
   }
@@ -133,6 +133,3 @@ List<List<String>> clusterHashes(Map<String, int> hashes, {int maxDist = 8}) {
     ..sort((a, b) => b.length.compareTo(a.length));
   return out;
 }
-
-/// 全局指纹缓存（相似页算完，大图页「找相似」直接复用）
-final Map<String, int> globalHashes = {};
