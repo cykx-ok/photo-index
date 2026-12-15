@@ -25,7 +25,13 @@
 人脸和文字识别都在本机完成，不用注册账号，也不用把相册上传到云端。
 <!-- intro:zh:end -->
 
-![菜鱼桌面版：按天浏览、平铺、按文件名搜索山野、打开大图、切换白天主题](screenshots/demo.gif)
+### 高清演示
+
+![菜鱼桌面版：按天浏览、切换平铺、打开大图](screenshots/promo/library.gif)
+
+[文件名搜索](screenshots/promo/search.gif) · [任务暂停与继续](screenshots/promo/tasks.gif) · [深海 / 白天主题](screenshots/promo/themes.gif) · [手机相册](screenshots/promo/mobile.gif)
+
+五支 GIF 均为 1440 × 1000，由真实界面与示例数据合成，并非设备录屏。[在项目介绍页按需播放](https://cykx-ok.github.io/posts/7/)。
 
 > **v0.6.7 · 2026-12-15**：桌面与手机全面升级照片浏览、任务控制和加载性能。扫描、相似分析、实况检查与转换、安卓 ZIP 备份均可暂停、继续或停止；桌面中断扫描保留上一次完整索引。人脸与文字识别继续完全在本机运行。
 
@@ -183,7 +189,11 @@ macos/                   Swift：窗口与引擎加载
 
 Face and text recognition run entirely on-device. No account, no upload of your library to a cloud.
 
-![Caiyu desktop: browse by day, tile view, search "山野" by filename, open the viewer, switch to the daylight theme](screenshots/demo.gif)
+### HD demos
+
+[Desktop library](screenshots/promo/library.gif) · [Filename search](screenshots/promo/search.gif) · [Pause and resume](screenshots/promo/tasks.gif) · [Themes](screenshots/promo/themes.gif) · [Mobile library](screenshots/promo/mobile.gif)
+
+All five GIFs are 1440 × 1000 and assembled from real app screens with sample data. [Play them on demand on the project page](https://cykx-ok.github.io/posts/7/).
 
 > **v0.6.7 · 2026-12-15** upgrades photo browsing, background task controls and loading performance across desktop and mobile. Scans, similarity analysis, Live Photo inspection/conversion and Android ZIP backups can be paused, resumed or stopped. Interrupted desktop scans preserve the last complete index; face and text recognition remain on-device.
 

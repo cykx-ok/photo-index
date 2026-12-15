@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -5,10 +6,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Thumb;
+import 'package:photo_index_app/jobs.dart';
 import 'package:photo_index_app/main.dart';
 import 'package:photo_index_app/mobile/app.dart';
 import 'package:photo_index_app/mobile/theme.dart' as mobile;
 import 'package:photo_index_app/scanner.dart';
+import 'package:photo_index_app/store.dart' show Section;
 import 'package:photo_index_app/views.dart';
 
 void main() {
@@ -33,10 +36,13 @@ void main() {
     appState.loaded = true;
     final boundary = GlobalKey();
     await tester.pumpWidget(RepaintBoundary(key: boundary, child: const PhotoIndexApp()));
-    Future<void> capture(String name, {double ratio = 1.5}) async {
-      await tester.pumpAndSettle();
+    Future<void> capture(String name, {double ratio = 1.5, bool animated = false}) async {
+      Future<void> settle() => animated
+          ? tester.pump(const Duration(milliseconds: 300))
+          : tester.pumpAndSettle();
+      await settle();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
-      await tester.pumpAndSettle();
+      await settle();
       final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       await tester.runAsync(() async {
         final image = await render.toImage(pixelRatio: ratio);
@@ -76,6 +82,37 @@ void main() {
     await capture('library-daylight', ratio: 1);
     await tester.tap(find.byTooltip('切换到深海'));
     await capture('library-deep-sea', ratio: 1);
+    final scan = jobs[JobKind.scan];
+    final advanceScan = StreamController<void>.broadcast(sync: true);
+    jobs.register(JobKind.scan, (job) async {
+      job.update(done: job.done == 0 ? 72 : 116, total: 180);
+      await advanceScan.stream.first;
+      job.finish(job.shouldStop ? JobState.paused : JobState.done, note: '');
+    });
+    await tester.tap(find.text('任务'));
+    await tester.pumpAndSettle();
+    final scanCard = find.byKey(const ValueKey('jobcard-scan'));
+    Finder scanButton(String label) => find.descendant(
+      of: scanCard,
+      matching: find.text(label),
+    );
+    await tester.tap(scanButton('开始'));
+    expect(scan.state, JobState.running);
+    await capture('task-running', ratio: 1, animated: true);
+    await tester.tap(scanButton('暂停'));
+    expect(scan.shouldStop, isTrue);
+    advanceScan.add(null);
+    await tester.pump();
+    expect(scan.state, JobState.paused);
+    await capture('task-paused', ratio: 1);
+    await tester.tap(scanButton('继续'));
+    expect(scan.state, JobState.running);
+    await capture('task-resumed', ratio: 1, animated: true);
+    advanceScan.add(null);
+    await advanceScan.close();
+    await tester.pumpAndSettle();
+    appState.setSection(Section.photos);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('平铺'));
     await capture('grid', ratio: 1);
     await tester.enterText(find.byType(TextField), '山野');

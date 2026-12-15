@@ -9,7 +9,7 @@ PHOTO_HOME="$(mktemp -d)" flutter test tool/preview_brand.dart
 python3 tool/preview_gif.py
 ```
 
-第二步需要 Pillow。原始样片不随仓库分发。
+第二步需要 Pillow，在 `screenshots/promo/` 输出五组 1440 × 1000 GIF 及 WebP 封面。桌面截图按原始像素排版，手机截图等比缩小。任务演示通过真实任务中心按钮驱动，计数来自可重复的示例任务，不代表实际扫描速度；搜索演示是文件名搜索，并非 OCR。原始样片不随仓库分发。
 
 - [1441974231531-c6227db76b6e](https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=640&q=85)
 - [1464822759023-fed622ff2c3b](https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=640&q=85)
