@@ -40,10 +40,11 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/photo-index-tests"
           PHOTO_HOME="$RUNNER_TEMP/photo-index-tests" flutter test --no-pub
-      - name: Build and test APKs
+      - name: Test native ZIP writer
+        run: ./scripts/test-backup-archive.sh
+      - name: Build APKs
         run: |
           flutter build apk --release -t lib/main_mobile.dart --split-per-abi
-          (cd android && ./gradlew --no-daemon testReleaseUnitTest)
       - name: Stage release files
         run: |
           mkdir -p dist

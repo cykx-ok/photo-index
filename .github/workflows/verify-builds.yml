@@ -42,14 +42,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Compile APKs and test Android ZIP export
+      - name: Test native ZIP writer
+        if: matrix.platform == 'Android'
+        run: ./scripts/test-backup-archive.sh
+      - name: Compile APKs
         if: matrix.platform == 'Android'
         run: |
           flutter build apk --release -t lib/main_mobile.dart --split-per-abi
           for abi in armeabi-v7a arm64-v8a x86_64; do
             test -s "build/app/outputs/flutter-apk/app-$abi-release.apk"
           done
-          (cd android && ./gradlew --no-daemon testReleaseUnitTest)
       - name: Compile macOS engine and app
         if: matrix.platform == 'macOS'
         run: |
