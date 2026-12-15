@@ -27,13 +27,13 @@
 
 ![菜鱼桌面版：按天浏览、平铺、按文件名搜索山野、打开大图、切换白天主题](screenshots/demo.gif)
 
-> **v0.6.6 于 2026-12-14 发布**：三端重新编译，版本统一到 0.6.6（build 12），Android 补齐 armeabi-v7a / arm64-v8a / x86_64 三个 ABI。深海 / 白天双主题、侧栏导航与搜索、预览翻页快捷键。沿用原索引目录（`~/Library/Application Support/相册小帮手/`），升级不会重建索引。
+> **源码已更新，安装包仍为 v0.6.6。** 新源码支持实况双向批量转换，任务可暂停、继续或重试失败项；安卓可原样打包备份，Mac 可导出并校验备份。下方安装包不含本轮改动；详见[变更记录](docs/CHANGELOG.md)。
 
 [项目文章：用票根上的几个字，找回去年的照片](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#projects)
 
 ### 下载
 
-**v0.6.6** · 2026-12-14 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases)
+**当前可下载：v0.6.6（build 12）** · 2026-12-14 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases)
 
 | 平台 | 下载 | 大小 | 系统要求 |
 |---|---|---|---|
@@ -44,7 +44,7 @@
 安装：
 
 1. **macOS** —— 打开 dmg，把「菜鱼照片小助手」拖进「应用程序」。第一次启动被系统拦下时，在应用图标上**右键 → 打开**，之后正常双击即可。
-2. **Android** —— 按机型架构选 APK（不确定就选 arm64-v8a），打开后按系统提示确认安装；换过架构要先卸载旧版。
+2. **Android** —— 按机型架构选 APK（不确定就选 arm64-v8a）。覆盖安装请选择与已装版本架构、签名一致的包；遇到签名或版本冲突，不要为安装而直接卸载，先备份应用数据。
 3. **iOS** —— IPA 需自行签名，也可以按 [BUILD.md](BUILD.md) 编译。
 
 ### 昼夜预览
@@ -185,13 +185,13 @@ Face and text recognition run entirely on-device. No account, no upload of your 
 
 ![Caiyu desktop: browse by day, tile view, search "山野" by filename, open the viewer, switch to the daylight theme](screenshots/demo.gif)
 
-> **v0.6.6 released 2026-12-14.** All three platforms were rebuilt and moved to version 0.6.6 (build 12); Android now ships armeabi-v7a, arm64-v8a and x86_64. Deep Sea and Daylight themes, the sidebar navigation and search, and arrow-key paging in the viewer. The index directory (`~/Library/Application Support/相册小帮手/`) is unchanged, so upgrading does not trigger a rescan.
+> **Source updated; installers are still v0.6.6.** The current source adds two-way batch conversion with pause, resume and retry, original-file ZIP backups on Android, and export verification on Mac. The downloads below do not include these changes. See the [changelog](docs/CHANGELOG.md).
 
 [Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#projects)
 
 ### Download
 
-**v0.6.6** · 2026-12-14 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases)
+**Current downloads: v0.6.6 (build 12)** · 2026-12-14 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases)
 
 | Platform | Download | Size | Requirements |
 |---|---|---|---|
@@ -202,7 +202,7 @@ Face and text recognition run entirely on-device. No account, no upload of your 
 Installing:
 
 1. **macOS** — open the dmg and drag 「菜鱼照片小助手」 into Applications. If macOS blocks the first launch, right-click the icon → Open; afterwards a normal double-click works.
-2. **Android** — pick the APK that matches your CPU (arm64-v8a if unsure) and confirm the system prompt; uninstall first if you are switching ABI.
+2. **Android** — pick the APK that matches your CPU (arm64-v8a if unsure). For an in-place upgrade, match the existing installation's ABI and signing key. If Android reports a conflict, back up app data before considering an uninstall.
 3. **iOS** — the IPA is unsigned. Sign it yourself, or build from source with [BUILD.md](BUILD.md).
 
 ### Themes

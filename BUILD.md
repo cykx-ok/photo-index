@@ -143,3 +143,14 @@ xcrun simctl install booted build/ios/iphonesimulator/Runner.app
 | 人脸结果全是 0 个人 | 聚类要求同一个人出现 ≥3 次；照片少或人脸少时本来就是空列表 |
 | `flutter build ios` 卡在 Pod install | `cd ios && pod repo update && pod install` |
 | 移动端首次扫描很久 | 冷启动要算 dHash + 人脸 + OCR；OCR 结果会落盘，第二次打开直接可用 |
+
+## 八、云端验证与发布
+
+在 GitHub Actions 手动运行 **Verify platform builds (not for distribution)**：编译三端并运行实况、备份回归。不扫描真实图库、不下载 ArcFace 权重、不上传安装包、不发布 Release。Android 测试 APK 的调试签名不是旧安装包的升级签名，macOS 只检查引擎和 App 能否编译，iOS 只检查无签名编译。
+
+正式发布前检查：
+
+1. **macOS**：确认模型的分发许可覆盖安装包，按第四节打入引擎和模型；在 Apple Silicon 设备上试装 DMG / ZIP，验证索引、OCR、人脸和导出校验。
+2. **Android**：确认许可与签名连续性，验证三个 APK 的版本及 ABI，并用已安装旧版的设备验证可覆盖升级、原样备份 ZIP 可解压。不要把云端临时调试密钥的包当升级包，也不要提交签名密钥。
+3. **iOS**：生成未签名 IPA 并标明侧载要求，用签名后的实际设备验证相册访问和实况导入。
+4. 三端安装包齐全后，新建 Release，不覆盖旧标签；逐个核对下载资产，再更新 README 的正式下载链接。

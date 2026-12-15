@@ -1,0 +1,67 @@
+name: Verify platform builds (not for distribution)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Android
+            runner: ubuntu-24.04
+          - platform: macOS
+            runner: macos-26
+          - platform: iOS
+            runner: macos-26
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - run: flutter pub get --enforce-lockfile
+      - name: Verify Dart regressions
+        if: matrix.platform == 'macOS'
+        run: flutter test test/mobile_backup_test.dart test/motion_batch_test.dart test/motion_lab_test.dart
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        if: matrix.platform == 'Android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile APKs and test Android ZIP export
+        if: matrix.platform == 'Android'
+        run: |
+          flutter build apk --no-pub --release -t lib/main_mobile.dart --split-per-abi
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            test -s "build/app/outputs/flutter-apk/app-$abi-release.apk"
+          done
+          (cd android && ./gradlew --no-daemon testReleaseUnitTest)
+      - name: Compile macOS engine and app
+        if: matrix.platform == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          mkdir -p engine/third_party
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ort.tgz" \
+            https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-osx-arm64-1.20.1.tgz
+          tar -xzf "$RUNNER_TEMP/ort.tgz" -C engine/third_party
+          cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build --parallel 2
+          test -x engine/build/photocore
+          flutter build macos --no-pub --release -t lib/main.dart
+      - name: Compile unsigned iOS app
+        if: matrix.platform == 'iOS'
+        run: flutter build ios --no-pub --release --no-codesign -t lib/main_mobile.dart
