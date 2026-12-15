@@ -13,6 +13,27 @@
 | [Lightroom Classic 功能更新](https://helpx.adobe.com/lightroom-classic/help/whats-new.html) | 辅助选片、面部质量与自动堆叠减少人工比较量。 | 人脸相似不是质量分，质量分也不等于值得删除。优先保证人物组中的文件存在于当前索引且计数准确；不做自动删图。 |
 | [Google Photos Recap，12 月](https://blog.google/products-and-platforms/products/photos/google-photos-recap-2026/) | 人物与时间统计降低回顾一年的成本。 | 统计前先解决人物旧路径和重复计数；回忆页应允许隐藏人物和日期，不默认生成敏感回顾。 |
 
+## 12 月 16 日动态复核
+
+按官方页面可见日期核对；预览版不当作稳定产品能力。
+
+| 产品动态 | 已确认事实 | 对本项目的决策 |
+|---|---|---|
+| [Ente Photos Desktop v2](https://ente.com/blog/photos-desktop-v2/)（12 月 7 日） | 侧栏导航替代图库顶部横向相册条；People、Albums 独立成页，并加入 Links、Places、Feed、日期 scrubber 与重做的查看器/编辑器。下载进度按字节展示，未完整下载不会报成功。 | 参考其先定型导航、再扩展页面的迁移顺序；导出也要报告真实进度并校验完成，不照搬云端分享、地点或动态流。 |
+| [Ente Photos mobile v1.3.72](https://ente.com/help/photos/changelog)（12 月） | 备份状态逐文件呈现进度、失败或完成；大视频更省内存，低存储空间会明确暂停/报错而非卡住；大型图库导入和数据库锁等待也有优化。What's New 改为带短演示的全屏故事。 | 长任务要区分等待、处理中、暂停、失败和完成，并能指出下一步；资源不足要可恢复，避免只有转圈或无法操作的全屏加载。 |
+| [Immich v4.0.0-rc.2](https://github.com/immich-app/immich/releases/tag/v4.0.0-rc.2)（12 月 15 日） | RC 新增可续传上传，但官方警告非稳定版，可能有 bug 和 API 破坏性变更，并要求升级前备份。 | 长任务可续传值得跟踪；只把 RC 当测试信号，不据此承诺稳定能力，发布前坚持隔离图库、备份与原生人脸端到端验证。 |
+| [Lightroom Classic 16.0](https://helpx.adobe.com/lightroom-classic/desktop/introduction-to-lightroom-classic/whats-new.html)（11 月） | 导入前可按相机评级、色标、保护状态和文件类型过滤，并将条件延续到 Assisted Culling；可清理编辑历史以减小 catalog。Assisted Culling 仍标为 Early Access。 | 当前多条件过滤已覆盖“先缩小候选集”的基础路径。下一步先测索引/缓存体积与批处理耗时，再考虑保存筛选或辅助选片；不以臆测质量分自动删图。 |
+| [Google Photos Recap 2026](https://blog.google/products-and-platforms/products/photos/google-photos-recap-2026/)（12 月 7 日） | 年度回顾含统计与 Gemini 故事；用户可替换或隐藏照片、排除特定人物、选配乐并编辑短片。 | 回忆类体验应由用户主动进入、可编辑和可隐藏；暂不自动生成含人物身份的敏感回顾。 |
+| [Mylio Preview](https://support.mylio.com/mylio-preview-0)（11 月 4 日更新） | 官方定义为评估用预发布应用，图库独立于正式版，功能仍可能变化。 | 不把 Preview 路线图当作已交付竞品能力；继续用临时图库做破坏性与迁移测试。 |
+| [Mylio 新一代 Preview 路线演示](https://community.mylio.com/posts/replay-the-new-mylio-whats-coming-and-how-to-get-ready)（10 月 31 日） | 演示自然语言检索、Smart Album、Face Search、Smart Tags、视觉重复/连拍/杂乱清理及撤销保护。演示自报 85.6 万照片首图约 2.6 秒（旧版超 2 分钟），无独立复测；FAQ 将 Preview 标为独立图库、单设备评估版，正式版预计 2027 年初。 | 这是路线演示而非稳定承诺，性能数字不与本项目基准横比。可借鉴“搜索保存成条件”和可撤销清理；先做隐私边界、误报评估与撤销设计，不照搬自动清理或 AI 质量分。 |
+
+## 由竞品信号导出的迭代顺序
+
+1. **可靠性优先**：先稳定暂停、取消、换库、恢复和人脸错误反馈；异步结果校验图库代次，回归使用可重复的隔离样片。
+2. **整理效率**：保留可组合筛选与可见条件；后续评估把条件保存为智能相册，而不是保存易失效的文件路径快照。
+3. **性能可证明**：分别记录扫描、解码、缩略图、OCR、人脸和查询的吞吐与峰值内存；合成图库基准只描述算法开销，不代替真实设备体验数据。
+4. **谨慎引入 AI**：先建立中文标注集与误报复核流程；质量建议只能辅助筛选，不能覆盖用户选择或触发删除。
+
 ## 这轮验收路径
 
 1. 空间整理：选视频、至少 10 MiB、日期范围，移除尺寸条件后时间仍在；清除全部恢复全库。10 MiB 包含恰好 10,485,760 字节。

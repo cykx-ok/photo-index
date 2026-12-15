@@ -91,7 +91,8 @@ def export(folder, background, fonts, number, slug, category, steps):
         image = render(background, fonts, category, number, index, steps, slug == 'mobile')
         if index == 0:
             image.save(folder / f'{slug}.webp', quality=92, method=6)
-        base = image.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        palette = image.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
+        base = image.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
         accent = base.getpixel((98, 45))
         start = 579 + index * 282 // len(steps)
         width = 579 + (index + 1) * 282 // len(steps) - 7 - start

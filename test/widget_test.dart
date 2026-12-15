@@ -285,7 +285,15 @@ void main() {
     Future<void> choose(String label) async {
       await tester.tap(find.byTooltip('更多筛选'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(label).last);
+      final labelFinder = find.text(label).last;
+      final item = find.ancestor(
+        of: labelFinder,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is CheckedPopupMenuItem<LibraryFilter>,
+        ),
+      );
+      await tester.ensureVisible(item);
+      await tester.tap(item);
       await tester.pumpAndSettle();
     }
     await choose('有定位');

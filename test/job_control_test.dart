@@ -47,7 +47,9 @@ void main() {
   test('暂停拦截尚在等待状态恢复的任务，不影响后续手动启动', () async {
     final directory = await Directory.systemTemp.createTemp('photo-pause-');
     addTearDown(() => directory.delete(recursive: true));
-    final manager = JobManager(File('${directory.path}/tasks.json'));
+    final stateFile = File('${directory.path}/tasks.json');
+    await stateFile.writeAsString('{}');
+    final manager = JobManager(stateFile);
     var starts = 0;
     manager.register(JobKind.scan, (job) async {
       starts++;
