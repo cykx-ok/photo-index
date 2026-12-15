@@ -29,7 +29,7 @@
 
 > **v0.6.7 · 2026-12-15**：桌面与手机全面升级照片浏览、任务控制和加载性能。扫描、相似分析、实况检查与转换、安卓 ZIP 备份均可暂停、继续或停止；桌面中断扫描保留上一次完整索引。人脸与文字识别继续完全在本机运行。
 
-[项目文章：用票根上的几个字，找回去年的照片](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
+[Live Photo 和动态照片互转，人物按脸聚类：菜鱼照片小助手](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
 
 ### 下载
 
@@ -37,9 +37,9 @@
 
 | 平台 | 下载 | 大小 | 系统要求 |
 |---|---|---|---|
-| **macOS** | [DMG 安装包](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-macos-v0.6.7.dmg) · [ZIP 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-macos-v0.6.7.zip) | — | macOS 13+，Apple Silicon（M1 及以后） |
-| **Android** | [arm64-v8a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-arm64-v0.6.7.apk) · [armeabi-v7a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-armeabi-v7a-v0.6.7.apk) · [x86_64](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-x86_64-v0.6.7.apk) | — | Android 8.0+；不确定选 arm64-v8a |
-| **iOS** | [未签名 IPA](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-ios-v0.6.7-unsigned.ipa) | — | iOS 15+，需自行签名 |
+| **macOS** | [DMG 安装包](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-macos-v0.6.7.dmg) · [ZIP 备选](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-macos-v0.6.7.zip) | 183 MB / 178 MB | macOS 13+，Apple Silicon（M1 及以后） |
+| **Android** | [arm64-v8a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-arm64-v0.6.7.apk) · [armeabi-v7a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-armeabi-v7a-v0.6.7.apk) · [x86_64](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-x86_64-v0.6.7.apk) | 215 / 204 / 220 MB | Android 8.0+；不确定选 arm64-v8a |
+| **iOS** | [未签名 IPA](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-ios-v0.6.7-unsigned.ipa) | 7.8 MB | iOS 15+，需自行签名 |
 
 安装：
 
@@ -195,9 +195,9 @@ Face and text recognition run entirely on-device. No account, no upload of your 
 
 | Platform | Download | Size | Requirements |
 |---|---|---|---|
-| **macOS** | [DMG installer](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-macos-v0.6.7.dmg) · [ZIP fallback](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-macos-v0.6.7.zip) | — | macOS 13+, Apple Silicon (M1 or later) |
-| **Android** | [arm64-v8a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-arm64-v0.6.7.apk) · [armeabi-v7a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-armeabi-v7a-v0.6.7.apk) · [x86_64](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-x86_64-v0.6.7.apk) | — | Android 8.0+; pick arm64-v8a if unsure |
-| **iOS** | [Unsigned IPA](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-ios-v0.6.7-unsigned.ipa) | — | iOS 15+, sign it yourself |
+| **macOS** | [DMG installer](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-macos-v0.6.7.dmg) · [ZIP fallback](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-macos-v0.6.7.zip) | 183 MB / 178 MB | macOS 13+, Apple Silicon (M1 or later) |
+| **Android** | [arm64-v8a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-arm64-v0.6.7.apk) · [armeabi-v7a](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-armeabi-v7a-v0.6.7.apk) · [x86_64](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-android-x86_64-v0.6.7.apk) | 215 / 204 / 220 MB | Android 8.0+; pick arm64-v8a if unsure |
+| **iOS** | [Unsigned IPA](https://github.com/cykx-ok/photo-index/releases/download/v0.6.7/photo-index-ios-v0.6.7-unsigned.ipa) | 7.8 MB | iOS 15+, sign it yourself |
 
 Installing:
 
