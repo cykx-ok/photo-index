@@ -120,7 +120,9 @@ extension JobHub on MobileState {
       api.requestNotify();
     }
     api.jobNotify(name,
-        total > 0 ? '共 $total 张 · 切走也会继续，下拉通知栏看进度' : '正在处理 · 切走也会继续，下拉通知栏看进度',
+        key == 'backup'
+            ? (total > 0 ? '共 $total 个文件 · 正在打包' : '正在打包')
+            : total > 0 ? '共 $total 张 · 切走也会继续，下拉通知栏看进度' : '正在处理 · 切走也会继续，下拉通知栏看进度',
         done: 0, total: total);
     notifyListeners();
     j.toString();
@@ -131,9 +133,10 @@ extension JobHub on MobileState {
     if (j == null) return;
     j.done = done;
     if (total != null) j.total = total;
-    if (done % 5 == 0) {
+    if (key == 'backup' || done % 5 == 0) {
       final pct = j.total == 0 ? 0 : (done * 100 / j.total).round();
-      api.jobNotify(j.name, '$done/${j.total} · $pct%',
+      api.jobNotify(j.name,
+          key == 'backup' && done == j.total ? '正在完成 ZIP…' : '$done/${j.total} · $pct%',
           done: done, total: j.total);
       notifyListeners();
     }
@@ -147,7 +150,7 @@ extension JobHub on MobileState {
     j.note = note;
     // 还有别的任务在跑就继续挂着进度条；全干完了收掉，并补一条「完成」提示
     if (!jobs.values.any((e) => e.running)) {
-      final body = (note.contains('失败') || note.startsWith('完成'))
+      final body = (key == 'backup' || note.contains('失败') || note.startsWith('完成'))
           ? note
           : '完成 · $note';
       api.jobNotify(j.name, body, finish: true);

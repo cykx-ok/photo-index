@@ -1532,6 +1532,13 @@ class SettingsTab extends StatefulWidget {
 
 class _SettingsTabState extends State<SettingsTab> {
   bool _busy = false;
+  bool _backupConfirming = false;
+  bool _backupWriting = false;
+  bool _backupCancelling = false;
+  int _backupBytes = 0;
+  String? _backupMessage;
+  String? _backupUri;
+  String? _backupFailureCode;
   int _done = 0;
   int _total = 0;
   String _label = '';
@@ -1585,13 +1592,14 @@ class _SettingsTabState extends State<SettingsTab> {
 
   // ── 设置页：一级分类锚点
   final List<GlobalKey> _secKeys = List.generate(6, (_) => GlobalKey());
-  final ScrollController _secScroll = ScrollController();
-
   void _jumpTo(int i) {
     final c = _secKeys[i].currentContext;
     if (c == null) return;
     Scrollable.ensureVisible(c,
-        duration: const Duration(milliseconds: 280), alignment: 0.0);
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 280),
+        alignment: 0.0);
   }
 
   /// 生成缩略图缓存：把每张照片按 300px 过一遍，落盘到 files/thumbs
@@ -2116,50 +2124,216 @@ class _SettingsTabState extends State<SettingsTab> {
     });
   }
 
+  bool get _androidBackup => !Platform.isIOS;
+
   Future<void> _backup() async {
     final state = widget.state;
-    final items = state.items;
+    if (_busy || _backupConfirming || state.loading || state.error != null) return;
+    if (!state.perm.usable) {
+      await state.ask();
+      return;
+    }
+    final items = List<MediaItem>.of(state.items, growable: false);
     if (items.isEmpty) return;
-    // 验收模式下跳过确认弹窗（没有 GUI 点不了）
-    final ok = kAutoRun == 'backup'
-        ? true
-        : await _confirm(
-            '备份到本地 zip',
-            '把全部 ${items.length} 个文件原样打进一个 zip，存到「${outPlace('备份')}」。'
-                '视频也在里面，体积和原相册差不多。',
+    final android = _androidBackup;
+    final place = outPlace('备份');
+    final totalBytes = items.fold<int>(
+        0, (sum, item) => sum + (item.size > 0 ? item.size : 0));
+    final unknown = items.any((item) => item.size <= 0);
+    final estimate = totalBytes == 0
+        ? '相册未报告文件大小，请确认手机有足够空间。'
+        : '需要约 ${_size(totalBytes)}${unknown ? ' 以上（部分文件大小未知）' : ' 的可用空间（另有少量 ZIP 开销）'}。';
+    final count = '${items.length} 个文件（含照片和视频）';
+    final privacy = android ? '\n\nZIP 未加密；系统可能隐藏照片的定位信息。' : '';
+    _backupConfirming = true;
+    final bool ok;
+    try {
+      ok = kAutoRun == 'backup' ||
+          await _confirm(
+            '备份到本地 ZIP',
+            '${state.perm.partial ? '仅备份已授权的 $count，不是整部手机的相册。' : '备份当前可访问的 $count。'}\n\n'
+                '$estimate ZIP 将存到「$place」，不会删除原件，也不会自动腾出空间。\n\n'
+                '要腾空间，先把 ZIP 转存到电脑或其他存储，解压检查后再处理手机上的原件。$privacy',
+            action: '开始备份',
           );
-    if (!ok || !mounted) return;
+    } finally {
+      _backupConfirming = false;
+    }
+    if (!ok || !mounted || _busy) return;
     setState(() {
       _busy = true;
-      _label = '正在打包备份';
+      _backupWriting = true;
+      _backupCancelling = false;
+      _backupBytes = 0;
       _done = 0;
-      _total = 1;
+      _total = items.length;
       _note = null;
+      _backupMessage = null;
+      _backupUri = null;
+      _backupFailureCode = null;
     });
-    // 打包 30MB 也要几十秒，切到后台得看得见进度
-    state.jobStart('backup', '打包本地备份', 0);
+    state.jobStart('backup', '本地照片备份', android ? items.length : 0);
+    String? uri;
+    String? failureCode;
+    String note;
     try {
-      final r = await state.api.backupZip(items, '${appName}备份_${_stamp()}.zip');
-      final note = r == null
-          ? '打包失败'
-          : '备份好了：${r['count']} 个文件，'
-              '${((r['bytes'] as num).toInt() / 1048576).toStringAsFixed(1)} MB，'
-              '在「${outPlace('备份')}」';
-      state.jobEnd('backup', note);
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _done = 1;
-        _note = note;
-      });
-    } catch (e) {
-      state.jobEnd('backup', '打包失败：$e');
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _note = '打包失败：$e';
-      });
+      final name = '${appName}备份_${_stamp()}_${DateTime.now().millisecondsSinceEpoch % 60000}.zip';
+      var lastNotified = -1;
+      final result = await state.api.backupZip(items, name,
+          onProgress: android ? (done, bytes) {
+        if (!mounted) return;
+        setState(() {
+          _done = done;
+          _backupBytes = bytes;
+        });
+        if (done != lastNotified) {
+          lastNotified = done;
+          state.jobProgress('backup', done);
+        }
+      } : null);
+      final path = result?['path'] as String?;
+      final bytes = result?['bytes'] as int? ?? 0;
+      final saved = result?['count'] as int? ?? 0;
+      if (path == null || path.isEmpty || bytes <= 0 || saved == 0 ||
+          (android && (saved != items.length || !path.startsWith('content://')))) {
+        throw const BackupFailure('backup_write');
+      }
+      final actualName = result?['name'] as String? ?? name;
+      if (android) uri = path;
+      note = saved == items.length
+          ? '已备份 $saved 个文件 · ${_size(bytes)}'
+          : '备份不完整：已保存 $saved/${items.length} 个文件，请勿据此删除原件';
+      note += '\n$place\n$actualName';
+    } on BackupFailure catch (error) {
+      failureCode = error.code;
+      note = _backupError(error);
+    } catch (_) {
+      failureCode = 'backup_write';
+      note = _backupError(const BackupFailure('backup_write'));
     }
+    state.jobEnd('backup', note.split('\n').first);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _backupWriting = false;
+      _backupCancelling = false;
+      _backupMessage = note;
+      _backupUri = uri;
+      _backupFailureCode = failureCode;
+    });
+  }
+
+  String _backupError(BackupFailure error) {
+    final entry = error.entry == null ? '' : '「${error.entry}」';
+    return switch (error.code) {
+      'backup_cancelled' => '已取消备份，原件未改动。',
+      'backup_space' => '备份失败：手机空间不足。请先移走其他文件腾出空间，再重试。',
+      'backup_permission' => '备份失败：无法访问$entry。请在系统设置中检查相册权限，再刷新相册重试。',
+      'backup_source' => '备份失败：读不到$entry。请确认文件仍在本机且能打开，再刷新相册重试。',
+      'backup_changed' => '备份失败：$entry大小已变化。请刷新相册后重试。',
+      'backup_unsupported' => '备份失败：保存到下载需要 Android 10 或更新版本。请用 USB 将原件复制到电脑。',
+      'backup_busy' => '备份已在进行，请等当前任务结束。',
+      _ => '备份失败：未确认 ZIP 已保存。请检查手机空间后重试，不要删除原件。',
+    };
+  }
+
+  Future<void> _cancelBackup() async {
+    setState(() => _backupCancelling = true);
+    final accepted = await widget.state.api.cancelBackup();
+    if (!mounted || !_backupWriting || accepted) return;
+    setState(() => _backupCancelling = false);
+  }
+
+  Widget _backupTile() {
+    final state = widget.state;
+    final uri = _backupUri;
+    final supported = !_androidBackup || state.perm.sdk == 0 || state.perm.sdk >= 29;
+    final subtitle = switch (state) {
+      _ when !supported => '需要 Android 10 或更新版本。较旧系统可用 USB 复制到电脑。',
+      _ when state.loading => '正在读取相册…',
+      _ when state.error != null => '相册读取失败，点此刷新',
+      _ when !state.perm.usable => '先允许访问照片和视频',
+      _ when state.items.isEmpty => '没有可备份的文件，点此刷新相册',
+      _ when state.perm.partial => '仅备份已授权的 ${state.items.length} 个文件',
+      _ => '整包保存到本机，不上传、不删除原件',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.archive_outlined, size: 19, color: _accent),
+          title: Text('备份到本地 ZIP',
+              style: TextStyle(color: _textPri, fontSize: 13.5)),
+          subtitle: Text(subtitle,
+              style: TextStyle(color: _textSec, fontSize: 11.5)),
+          onTap: _busy || !supported || state.loading
+              ? null
+              : state.error != null || (state.perm.usable && state.items.isEmpty)
+                  ? state.load
+                  : _backup,
+        ),
+        if (_backupWriting) ...[
+          Text(
+              !_androidBackup ? '正在打包…' : _backupCancelling
+                  ? '正在取消，请等待当前读写结束…'
+                  : _done == _total ? '正在完成 ZIP…'
+                  : '已打包 $_done/$_total 个文件 · 已读取 ${_size(_backupBytes)}',
+              style: TextStyle(color: _textSec, fontSize: 12),
+          ),
+          if (_androidBackup)
+            Row(
+              children: [
+                Expanded(
+                  child: LinearProgressIndicator(
+                    value: _total == 0 ? 0 : _done / _total,
+                    semanticsLabel: '已打包的文件',
+                    semanticsValue: '${_total == 0 ? 0 : (_done * 100 / _total).round()}%',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: _backupCancelling || _done == _total ? null : _cancelBackup,
+                  child: const Text('取消备份'),
+                ),
+              ],
+            ),
+        ],
+        if (_backupMessage != null)
+          Semantics(
+            liveRegion: true,
+            child: Text(_backupMessage!, style: TextStyle(color: _textSec, fontSize: 12)),
+          ),
+        if (_backupFailureCode == 'backup_permission')
+          TextButton(
+            onPressed: state.api.openSettings,
+            child: const Text('打开系统设置'),
+          ),
+        if (const {'backup_permission', 'backup_source', 'backup_changed'}
+            .contains(_backupFailureCode))
+          TextButton(
+            onPressed: state.loading ? null : state.load,
+            child: const Text('刷新相册'),
+          ),
+        if (uri != null) ...[
+          const SizedBox(height: 6),
+          Text('ZIP 还在这部手机上。转存并解压检查后，再处理原件。',
+              style: TextStyle(color: _textSec, fontSize: 12)),
+          TextButton.icon(
+            onPressed: () async {
+              final shared = await state.api.shareBackup(uri);
+              if (!shared && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text('打不开分享面板，请在「${outPlace('备份')}」中找到 ZIP。'),
+                ));
+              }
+            },
+            icon: const Icon(Icons.ios_share, size: 16),
+            label: const Text('分享或转存 ZIP'),
+          ),
+        ],
+      ],
+    );
   }
 
   /// iOS 专属：通知授权状态一行，点一下跳系统设置。
@@ -2211,13 +2385,14 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  Future<bool> _confirm(String title, String body) async {
+  Future<bool> _confirm(String title, String body, {String action = '开始'}) async {
     final r = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _surface,
         title: Text(title,
             style: TextStyle(color: _textPri, fontSize: 16)),
+        scrollable: true,
         content: Text(body,
             style: TextStyle(color: _textSec, fontSize: 13, height: 1.6)),
         actions: [
@@ -2226,7 +2401,7 @@ class _SettingsTabState extends State<SettingsTab> {
               child: const Text('取消')),
           FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('开始')),
+              child: Text(action)),
         ],
       ),
     );
@@ -2332,6 +2507,7 @@ class _SettingsTabState extends State<SettingsTab> {
       ['ocr', '文字识别'],
       ['thumbs', '缩略图缓存'],
       ['export', '导出压缩副本'],
+      ['backup', '本地照片备份'],
     ];
     final rows = <Widget>[];
     for (final e in order) {
@@ -2363,7 +2539,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 ],
               ),
             ),
-            if (j != null && j.running) ...[
+            if (j != null && j.running && e[0] != 'backup') ...[
               TextButton(
                 onPressed: () => state.jobTogglePause(e[0]),
                 child: Text(j.paused ? '继续' : '暂停',
@@ -2464,34 +2640,22 @@ class _SettingsTabState extends State<SettingsTab> {
                       runSpacing: 6,
                       children: [
                         for (var i = 0; i < tabs.length; i++)
-                          GestureDetector(
-                            onTap: () => _jumpTo(i),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: _surface,
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: cSurfaceHi),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(tabs[i][1] as IconData,
-                                      size: 12, color: _accent),
-                                  const SizedBox(width: 3),
-                                  Text(tabs[i][0] as String,
-                                      style: TextStyle(
-                                          color: _textPri, fontSize: 11.5)),
-                                ],
-                              ),
-                            ),
+                          ActionChip(
+                            onPressed: () => _jumpTo(i),
+                            avatar: Icon(tabs[i][1] as IconData,
+                                size: 12, color: _accent),
+                            label: Text(tabs[i][0] as String,
+                                style: TextStyle(color: _textPri, fontSize: 11.5)),
+                            backgroundColor: _surface,
+                            side: BorderSide(color: cSurfaceHi),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                       ],
                     ),
                   ),
                 ),
-                if (_busy)
+                if (_busy && !_backupWriting)
                   _Progress(done: _done, total: _total, label: _label),
                 if (_note != null)
                   Padding(
@@ -2500,9 +2664,9 @@ class _SettingsTabState extends State<SettingsTab> {
                         style: TextStyle(color: _textSec, fontSize: 12)),
                   ),
                 Expanded(
-                  child: ListView(
+                  child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 30),
-                    children: [
+                    child: Column(children: [
                       _sec(0, '概览', Icons.info_outline, [
                         _Card(
                           child: Column(
@@ -2612,7 +2776,9 @@ class _SettingsTabState extends State<SettingsTab> {
                       _sec(3, '任务', Icons.task_alt, [_jobsCard()]),
                       _sec(4, '导出与备份', Icons.ios_share, [
                         _Card(
-                          child: Column(
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: Column(
                             children: [
                               ListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -2627,19 +2793,9 @@ class _SettingsTabState extends State<SettingsTab> {
                                         color: _textSec, fontSize: 11.5)),
                                 onTap: _busy ? null : _exportDialog,
                               ),
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(Icons.archive_outlined,
-                                    size: 19, color: _accent),
-                                title: Text('备份到本地 zip',
-                                    style: TextStyle(
-                                        color: _textPri, fontSize: 13.5)),
-                                subtitle: Text('原文件逐字节打包，不上传',
-                                    style: TextStyle(
-                                        color: _textSec, fontSize: 11.5)),
-                                onTap: _busy ? null : _backup,
-                              ),
+                              _backupTile(),
                             ],
+                            ),
                           ),
                         ),
                       ]),
@@ -2686,7 +2842,7 @@ class _SettingsTabState extends State<SettingsTab> {
                           ),
                         ),
                       ]),
-                    ],
+                    ]),
                   ),
                 ),
               ],

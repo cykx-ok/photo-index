@@ -147,10 +147,17 @@ class MediaApi {
 
   Future<bool> share(List<MediaItem> items) async {
     if (items.isEmpty) return false;
+    return _shareUris(items.map((e) => e.uri).toList(),
+        items.length == 1 ? items.first.mime : '*/*');
+  }
+
+  Future<bool> shareBackup(String uri) => _shareUris([uri], 'application/zip');
+
+  Future<bool> _shareUris(List<String> uris, String mime) async {
     try {
       return await _ch.invokeMethod<bool>('share', {
-            'uris': items.map((e) => e.uri).toList(),
-            'mime': items.length == 1 ? items.first.mime : '*/*',
+            'uris': uris,
+            'mime': mime,
           }) ??
           false;
     } on PlatformException {
@@ -336,17 +343,46 @@ class MediaApi {
     }
   }
 
+  static const _backupEvents = MethodChannel('photoindex/backup');
+  static bool _backupRunning = false;
+
   Future<Map<String, dynamic>?> backupZip(
-      List<MediaItem> items, String zipName) async {
+    List<MediaItem> items,
+    String zipName, {
+    void Function(int done, int bytes)? onProgress,
+  }) async {
+    if (_backupRunning) throw const BackupFailure('backup_busy');
+    _backupRunning = true;
     try {
+      if (onProgress != null) {
+        _backupEvents.setMethodCallHandler((call) async {
+          if (call.method != 'progress') return;
+          final data = call.arguments as Map;
+          onProgress(data['done'] as int, data['bytes'] as int);
+        });
+      }
       final m = await _ch.invokeMethod<Map>('backupZip', {
         'uris': items.map((e) => e.uri).toList(),
         'names': items.map((e) => e.name).toList(),
+        'sizes': items.map((e) => e.size).toList(),
         'zipName': zipName,
       });
       return m?.cast<String, dynamic>();
     } on PlatformException catch (e) {
-      throw MediaFailure('${e.code}: ${e.message ?? ''}');
+      throw BackupFailure(e.code, entry: e.details is String ? e.details as String : null);
+    } finally {
+      if (onProgress != null) _backupEvents.setMethodCallHandler(null);
+      _backupRunning = false;
+    }
+  }
+
+  Future<bool> cancelBackup() async {
+    try {
+      return await _ch.invokeMethod<bool>('cancelBackup') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
     }
   }
 
@@ -459,4 +495,11 @@ class MediaFailure implements Exception {
   MediaFailure(this.message);
   @override
   String toString() => message;
+}
+
+class BackupFailure implements Exception {
+  final String code;
+  final String? entry;
+
+  const BackupFailure(this.code, {this.entry});
 }

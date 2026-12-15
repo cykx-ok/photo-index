@@ -7,9 +7,9 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-/// 扫描缓存版本。加了新字段（如 GPS、镜头、光圈）就加一，
+/// 扫描缓存版本。读取或配对规则变化时加一，
 /// 老缓存会在下次检查时自动重读文件头，用户不用手动重建索引。
-const int kScanCacheVersion = 5;
+const int kScanCacheVersion = 6;
 
 class MediaFile {
   final String name;
@@ -21,26 +21,28 @@ class MediaFile {
   String? make;
   String? model;
   DateTime? dateTaken;
-  String dateSource = '';       // exif / filename / modified
+  String dateSource = ''; // exif / filename / modified
   int width = 0;
   int height = 0;
 
   // 实况照片
   bool isMotion = false;
-  String motionPlatform = '';   // iOS / Android
-  String motionVendor = '';     // Apple / Google / Samsung / Xiaomi / Unknown
-  String motionType = '';       // google_container / embedded_ftyp / companion / apple_live
+  String motionPlatform = ''; // iOS / Android
+  String motionVendor = ''; // Apple / Google / Samsung / Xiaomi / Unknown
+  String motionType =
+      ''; // google_container / embedded_ftyp / companion / apple_live
   int motionVideoLength = 0;
   int motionVideoOffset = 0;
+  String? motionCompanion;
 
   // 拍摄信息（相机参数 / 地理位置）
   double? gpsLat;
   double? gpsLon;
   String? lens;
-  double? fNumber;      // 光圈
-  double? exposureSec;  // 快门（秒）
+  double? fNumber; // 光圈
+  double? exposureSec; // 快门（秒）
   int? iso;
-  double? focalMm;      // 焦距
+  double? focalMm; // 焦距
 
   MediaFile({
     required this.name,
@@ -51,8 +53,20 @@ class MediaFile {
     required this.modified,
   });
 
-  bool get isVideo => const ['.mp4', '.mov', '.avi', '.mkv', '.m4v', '.3gp'].contains(suffix);
-  bool get isImage => const ['.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.bmp', '.gif', '.tiff', '.dng'].contains(suffix);
+  bool get isVideo =>
+      const ['.mp4', '.mov', '.avi', '.mkv', '.m4v', '.3gp'].contains(suffix);
+  bool get isImage => const [
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.heic',
+    '.heif',
+    '.webp',
+    '.bmp',
+    '.gif',
+    '.tiff',
+    '.dng',
+  ].contains(suffix);
 
   String get sizeText => size >= 1048576
       ? '${(size / 1048576).toStringAsFixed(1)} MB'
@@ -60,7 +74,8 @@ class MediaFile {
 
   DateTime get effectiveDate => dateTaken ?? modified;
   String get dateText => effectiveDate.toString().substring(0, 19);
-  String get dayKey => '${effectiveDate.year}-${effectiveDate.month.toString().padLeft(2, '0')}-${effectiveDate.day.toString().padLeft(2, '0')}';
+  String get dayKey =>
+      '${effectiveDate.year}-${effectiveDate.month.toString().padLeft(2, '0')}-${effectiveDate.day.toString().padLeft(2, '0')}';
 
   String get motionLabel => isMotion ? '$motionPlatform·$motionVendor' : '';
 
@@ -69,36 +84,43 @@ class MediaFile {
   /// 这里第一次用到时拼好留着（每张约 90 字节，共 1.6MB，换掉每次按键的卡顿）。
   String? _searchBlob;
   String get searchBlob => _searchBlob ??=
-      '$name $relPath ${make ?? ''} ${model ?? ''} $dateText $motionLabel'.toLowerCase();
+      '$name $relPath ${make ?? ''} ${model ?? ''} $dateText $motionLabel'
+          .toLowerCase();
 
   /// 序列化到扫描缓存。
   Map<String, dynamic> toJson() => {
-        'v': kScanCacheVersion,
-        'size': size,
-        'mtime': modified.millisecondsSinceEpoch,
-        'make': make,
-        'model': model,
-        'dateTaken': dateTaken?.toIso8601String(),
-        'dateSource': dateSource,
-        'width': width,
-        'height': height,
-        'isMotion': isMotion,
-        'motionPlatform': motionPlatform,
-        'motionVendor': motionVendor,
-        'motionType': motionType,
-        'motionVideoLength': motionVideoLength,
-        'motionVideoOffset': motionVideoOffset,
-        if (gpsLat != null) 'gpsLat': gpsLat,
-        if (gpsLon != null) 'gpsLon': gpsLon,
-        if (lens != null) 'lens': lens,
-        if (fNumber != null) 'fNumber': fNumber,
-        if (exposureSec != null) 'exposureSec': exposureSec,
-        if (iso != null) 'iso': iso,
-        if (focalMm != null) 'focalMm': focalMm,
-      };
+    'v': kScanCacheVersion,
+    'size': size,
+    'mtime': modified.millisecondsSinceEpoch,
+    'make': make,
+    'model': model,
+    'dateTaken': dateTaken?.toIso8601String(),
+    'dateSource': dateSource,
+    'width': width,
+    'height': height,
+    'isMotion': isMotion,
+    'motionPlatform': motionPlatform,
+    'motionVendor': motionVendor,
+    'motionType': motionType,
+    'motionVideoLength': motionVideoLength,
+    'motionVideoOffset': motionVideoOffset,
+    if (motionCompanion != null) 'motionCompanion': motionCompanion,
+    if (gpsLat != null) 'gpsLat': gpsLat,
+    if (gpsLon != null) 'gpsLon': gpsLon,
+    if (lens != null) 'lens': lens,
+    if (fNumber != null) 'fNumber': fNumber,
+    if (exposureSec != null) 'exposureSec': exposureSec,
+    if (iso != null) 'iso': iso,
+    if (focalMm != null) 'focalMm': focalMm,
+  };
 
   /// 从扫描缓存恢复（路径信息由调用方提供）。
-  static MediaFile? fromJson(String fullPath, String relPath, String name, Map<String, dynamic> j) {
+  static MediaFile? fromJson(
+    String fullPath,
+    String relPath,
+    String name,
+    Map<String, dynamic> j,
+  ) {
     try {
       final suffix = _ext(name);
       final item = MediaFile(
@@ -122,6 +144,7 @@ class MediaFile {
       item.motionType = j['motionType'] as String? ?? '';
       item.motionVideoLength = j['motionVideoLength'] as int? ?? 0;
       item.motionVideoOffset = j['motionVideoOffset'] as int? ?? 0;
+      item.motionCompanion = j['motionCompanion'] as String?;
       item.gpsLat = (j['gpsLat'] as num?)?.toDouble();
       item.gpsLon = (j['gpsLon'] as num?)?.toDouble();
       item.lens = j['lens'] as String?;
@@ -136,7 +159,19 @@ class MediaFile {
   }
 }
 
-const _imageExts = {'.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.bmp', '.gif', '.tiff', '.tif', '.dng'};
+const _imageExts = {
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.heic',
+  '.heif',
+  '.webp',
+  '.bmp',
+  '.gif',
+  '.tiff',
+  '.tif',
+  '.dng',
+};
 const _videoExts = {'.mp4', '.mov', '.avi', '.mkv', '.m4v', '.3gp'};
 
 class ScanResult {
@@ -144,11 +179,18 @@ class ScanResult {
   final Duration elapsed;
   final int errors;
   final String root;
-  final int cacheHits;   // 命中缓存、未重新读取的文件数
-  final int refreshed;   // 本次重新解析的文件数
-  final bool stopped;    // 是否被中断
-  ScanResult({required this.files, required this.elapsed, required this.errors, required this.root,
-    this.cacheHits = 0, this.refreshed = 0, this.stopped = false});
+  final int cacheHits; // 命中缓存、未重新读取的文件数
+  final int refreshed; // 本次重新解析的文件数
+  final bool stopped; // 是否被中断
+  ScanResult({
+    required this.files,
+    required this.elapsed,
+    required this.errors,
+    required this.root,
+    this.cacheHits = 0,
+    this.refreshed = 0,
+    this.stopped = false,
+  });
 }
 
 typedef ScanProgress = void Function(int done, int total);
@@ -173,14 +215,19 @@ Future<ScanResult> scanDirectory(
   int errors = 0, cacheHits = 0, refreshed = 0;
 
   // 一次遍历收集所有媒体文件；文件名集合用于配对检测（iOS Live Photo）
-  final allNameSet = <String>{};
+  final companionPaths = <String, String?>{};
   final mediaPaths = <String>[];
   await for (final entity in root.list(recursive: true, followLinks: false)) {
     if (entity is! File) continue;
     final suffix = _ext(entity.path);
     if (!_imageExts.contains(suffix) && !_videoExts.contains(suffix)) continue;
     mediaPaths.add(entity.path);
-    allNameSet.add(entity.path.substring(entity.path.lastIndexOf('/') + 1).toLowerCase());
+    if (suffix == '.mov') {
+      final key = _companionKey(entity.path, suffix);
+      companionPaths[key] = companionPaths.containsKey(key)
+          ? null
+          : entity.path;
+    }
   }
   final total = mediaPaths.length;
 
@@ -190,30 +237,55 @@ Future<ScanResult> scanDirectory(
   for (int i = 0; i < total; i += statBatch) {
     if (shouldStop?.call() ?? false) break;
     final batch = mediaPaths.skip(i).take(statBatch).toList();
-    await Future.wait(batch.map((p) async {
-      try {
-        final s = await File(p).stat();
-        if (s.size > 0) stats[p] = s;
-      } catch (_) {
-        errors++;
-      }
-    }));
+    await Future.wait(
+      batch.map((p) async {
+        try {
+          final s = await File(p).stat();
+          if (s.size > 0) stats[p] = s;
+        } catch (_) {
+          errors++;
+        }
+      }),
+    );
     onProgress?.call((i + batch.length) ~/ 5, total);
   }
 
-  bool matches(Map<String, dynamic>? row, FileStat stat) => row != null &&
-      row['v'] == kScanCacheVersion && row['size'] == stat.size &&
-      row['mtime'] == stat.modified.millisecondsSinceEpoch;
+  String? companion(String path) {
+    final suffix = _ext(path);
+    if (!const {'.jpg', '.jpeg', '.heic'}.contains(suffix)) return null;
+    final found = companionPaths[_companionKey(path, suffix)];
+    return stats.containsKey(found) ? found : null;
+  }
 
-  if (previousFiles != null && cache != null && errors == 0 &&
-      previousFiles.length == total && cache.length == total && stats.length == total &&
-      !(shouldStop?.call() ?? false) && previousFiles.every((file) {
+  bool matches(String path, Map<String, dynamic>? row, FileStat stat) =>
+      row != null &&
+      row['v'] == kScanCacheVersion &&
+      row['size'] == stat.size &&
+      row['mtime'] == stat.modified.millisecondsSinceEpoch &&
+      (row['motionPlatform'] == 'Android' ||
+          row['motionCompanion'] == companion(path));
+
+  if (previousFiles != null &&
+      cache != null &&
+      errors == 0 &&
+      previousFiles.length == total &&
+      cache.length == total &&
+      stats.length == total &&
+      !(shouldStop?.call() ?? false) &&
+      previousFiles.every((file) {
         final stat = stats[file.fullPath];
-        return stat != null && matches(cache[file.fullPath], stat);
+        return stat != null &&
+            matches(file.fullPath, cache[file.fullPath], stat);
       })) {
     sw.stop();
     onProgress?.call(total, total);
-    return ScanResult(files: previousFiles, elapsed: sw.elapsed, errors: 0, root: rootPath, cacheHits: total);
+    return ScanResult(
+      files: previousFiles,
+      elapsed: sw.elapsed,
+      errors: 0,
+      root: rootPath,
+      cacheHits: total,
+    );
   }
 
   // 命中缓存的直接复用，其余待解析
@@ -223,8 +295,13 @@ Future<ScanResult> scanDirectory(
     final s = stats[p];
     if (s == null) continue;
     final c = cache?[p];
-    if (c != null && matches(c, s)) {
-      final item = MediaFile.fromJson(p, _relative(rootPath, p), p.substring(p.lastIndexOf('/') + 1), c);
+    if (c != null && matches(p, c, s)) {
+      final item = MediaFile.fromJson(
+        p,
+        _relative(rootPath, p),
+        p.substring(p.lastIndexOf('/') + 1),
+        c,
+      );
       if (item != null) {
         files.add(item);
         newCache[p] = c;
@@ -253,14 +330,13 @@ Future<ScanResult> scanDirectory(
       if (suffix == '.jpg' || suffix == '.jpeg') {
         await _readImageHeader(File(path), item, true);
       }
-      if (!item.isMotion && (suffix == '.jpg' || suffix == '.jpeg' || suffix == '.heic')) {
-        final base = name.substring(0, name.length - suffix.length).toLowerCase();
-        if (allNameSet.contains('$base.mov')) {
-          item.isMotion = true;
-          item.motionPlatform = 'iOS';
-          item.motionVendor = 'Apple';
-          item.motionType = 'apple_live';
-        }
+      final paired = companion(path);
+      if (paired != null && (!item.isMotion || item.motionPlatform == 'iOS')) {
+        item.motionCompanion = paired;
+        item.isMotion = true;
+        item.motionPlatform = 'iOS';
+        item.motionVendor = 'Apple';
+        item.motionType = 'apple_live';
       }
       if (item.dateTaken == null) {
         final inferred = _inferDateFromName(item.name);
@@ -305,9 +381,15 @@ Future<ScanResult> scanDirectory(
       ..clear()
       ..addAll(newCache);
   }
-  return ScanResult(files: files, elapsed: sw.elapsed, errors: errors, root: rootPath,
-      cacheHits: cacheHits, refreshed: refreshed,
-      stopped: (shouldStop?.call() ?? false));
+  return ScanResult(
+    files: files,
+    elapsed: sw.elapsed,
+    errors: errors,
+    root: rootPath,
+    cacheHits: cacheHits,
+    refreshed: refreshed,
+    stopped: (shouldStop?.call() ?? false),
+  );
 }
 
 String _ext(String path) {
@@ -315,9 +397,17 @@ String _ext(String path) {
   return i >= 0 && i < path.length - 1 ? path.substring(i).toLowerCase() : '';
 }
 
+String _companionKey(String path, String suffix) {
+  final separator = path.lastIndexOf('/') + 1;
+  return '${path.substring(0, separator)}${path.substring(separator, path.length - suffix.length).toLowerCase()}';
+}
+
 String _relative(String root, String path) {
   if (path.startsWith(root)) {
-    return path.substring(root.length).replaceAll('\\', '/').replaceFirst(RegExp(r'^/'), '');
+    return path
+        .substring(root.length)
+        .replaceAll('\\', '/')
+        .replaceFirst(RegExp(r'^/'), '');
   }
   return path;
 }
@@ -325,7 +415,9 @@ String _relative(String root, String path) {
 /// 从文件名推断日期（支持常见安卓/微信/截图命名）。
 DateTime? _inferDateFromName(String name) {
   // IMG20261207171851.jpg / IMG_20261207_171851.jpg
-  final m1 = RegExp(r'(?:IMG|img|DCIM)[_-]?(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})').firstMatch(name);
+  final m1 = RegExp(
+    r'(?:IMG|img|DCIM)[_-]?(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})',
+  ).firstMatch(name);
   if (m1 != null) {
     return _safeDate(m1);
   }
@@ -339,15 +431,25 @@ DateTime? _inferDateFromName(String name) {
     }
   }
   // Screenshot_2026-12-07-19-22-44.jpg
-  final m3 = RegExp(r'(\d{4})-(\d{2})-(\d{2})[-_](\d{2})-(\d{2})-(\d{2})').firstMatch(name);
+  final m3 = RegExp(r'(\d{4})-(\d{2})-(\d{2})[-_](\d{2})-(\d{2})-(\d{2})')
+      .firstMatch(name);
   if (m3 != null) return _safeDate(m3);
   // 20261207_171851.jpg
-  final m4 = RegExp(r'^(\d{4})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})').firstMatch(name);
+  final m4 = RegExp(r'^(\d{4})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})')
+      .firstMatch(name);
   if (m4 != null) return _safeDate(m4);
   // 纯日期 IMG20261207.jpg
-  final m5 = RegExp(r'(?:IMG|img|DCIM)[_-]?(\d{4})(\d{2})(\d{2})(?!\d)').firstMatch(name);
-  if (m5 != null && _plausibleDate(int.parse(m5.group(1)!), int.parse(m5.group(2)!), int.parse(m5.group(3)!))) {
-    return DateTime.tryParse('${m5.group(1)}-${m5.group(2)}-${m5.group(3)}T00:00:00');
+  final m5 = RegExp(r'(?:IMG|img|DCIM)[_-]?(\d{4})(\d{2})(\d{2})(?!\d)')
+      .firstMatch(name);
+  if (m5 != null &&
+      _plausibleDate(
+        int.parse(m5.group(1)!),
+        int.parse(m5.group(2)!),
+        int.parse(m5.group(3)!),
+      )) {
+    return DateTime.tryParse(
+      '${m5.group(1)}-${m5.group(2)}-${m5.group(3)}T00:00:00',
+    );
   }
   return null;
 }
@@ -392,22 +494,36 @@ Future<void> _readImageHeader(File file, MediaFile item, bool parseExif) async {
       // EXIF 里的尺寸缺失或不可信时，用 JPEG 自己的帧头（最权威）
       if (item.width < 16 || item.height < 16) _parseSofSize(head, item);
       _detectMotion(head, item);
-    } else if (head.length > 24 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47) {
+    } else if (head.length > 24 &&
+        head[1] == 0x50 &&
+        head[2] == 0x4E &&
+        head[3] == 0x47) {
       // PNG：IHDR 就在固定的 16 字节处，宽高各 4 字节大端
-      int be32(int o) => (head[o] << 24) | (head[o + 1] << 16) | (head[o + 2] << 8) | head[o + 3];
+      int be32(int o) =>
+          (head[o] << 24) |
+          (head[o + 1] << 16) |
+          (head[o + 2] << 8) |
+          head[o + 3];
       final w = be32(16), h = be32(20);
       if (w > 0 && h > 0) {
         item.width = w;
         item.height = h;
       }
-    } else if (head.length > 10 && head[0] == 0x47 && head[1] == 0x49 && head[2] == 0x46) {
+    } else if (head.length > 10 &&
+        head[0] == 0x47 &&
+        head[1] == 0x49 &&
+        head[2] == 0x46) {
       // GIF：宽高是小端 2 字节
       final w = head[6] | (head[7] << 8), h = head[8] | (head[9] << 8);
       if (w > 0 && h > 0) {
         item.width = w;
         item.height = h;
       }
-    } else if (head.length > 12 && head[4] == 0x66 && head[5] == 0x74 && head[6] == 0x79 && head[7] == 0x70) {
+    } else if (head.length > 12 &&
+        head[4] == 0x66 &&
+        head[5] == 0x74 &&
+        head[6] == 0x79 &&
+        head[7] == 0x70) {
       // HEIC 文件：检测 Apple Live Photo 标记
       if (_findBytes(head, 'com.apple.live-photo'.codeUnits) != -1) {
         item.isMotion = true;
@@ -465,6 +581,7 @@ int _findBytes(Uint8List data, List<int> pattern, [int start = 0]) {
 /// 检测实况照片类型和厂商。
 void _detectMotion(Uint8List head, MediaFile item) {
   final mpIdx = _findBytes(head, 'MotionPhoto'.codeUnits);
+  final legacy = _findBytes(head, 'MicroVideoOffset'.codeUnits);
   final appleIdx = _findBytes(head, 'live-photo'.codeUnits);
 
   // iOS Live Photo（XMP 标记）
@@ -475,40 +592,59 @@ void _detectMotion(Uint8List head, MediaFile item) {
     item.motionType = 'apple_live';
     return;
   }
-  if (mpIdx == -1) return;
+  if (mpIdx == -1 && legacy == -1) return;
 
   // 判断厂商
   String vendor = 'Unknown';
-  if (_findBytes(head, 'GCamera:'.codeUnits) != -1) vendor = 'Google';
-  else if (_findBytes(head, 'OpCamera:'.codeUnits) != -1) vendor = 'OPPO';
-  else if (_findBytes(head, 'Samsung'.codeUnits) != -1) vendor = 'Samsung';
-  else if (_findBytes(head, 'Xiaomi'.codeUnits) != -1) vendor = 'Xiaomi';
+  if (_findBytes(head, 'GCamera:'.codeUnits) != -1)
+    vendor = 'Google';
+  else if (_findBytes(head, 'OpCamera:'.codeUnits) != -1)
+    vendor = 'OPPO';
+  else if (_findBytes(head, 'Samsung'.codeUnits) != -1)
+    vendor = 'Samsung';
+  else if (_findBytes(head, 'Xiaomi'.codeUnits) != -1)
+    vendor = 'Xiaomi';
 
   // 提取所有 Item:Length，取最大值
-  final lenPattern = 'Item:Length="'.codeUnits;
-  int videoLen = 0;
-  int searchFrom = 0;
-  while (true) {
-    final lenIdx = _findBytes(head, lenPattern, searchFrom);
-    if (lenIdx == -1) break;
-    int p = lenIdx + lenPattern.length;
-    int value = 0;
-    while (p < head.length && head[p] >= 0x30 && head[p] <= 0x39) {
-      value = value * 10 + (head[p] - 0x30);
-      p++;
-    }
-    if (value > videoLen) videoLen = value;
-    searchFrom = p;
+  final meta = String.fromCharCodes(head);
+  int? readLength(String value) {
+    final length = int.tryParse(value);
+    return length != null && length > 0 && length < item.size ? length : null;
   }
 
-  if (videoLen < 1000) return;
+  var videoLen = 0;
+  final offset = RegExp(r'''\bMicroVideoOffset\s*=\s*["'](\d+)["']''')
+      .firstMatch(meta);
+  if (offset != null) videoLen = readLength(offset.group(1)!) ?? 0;
+  if (videoLen == 0 && mpIdx != -1) {
+    final containers = RegExp(r'<(?:\w+:)?Item\b[^>]*>', multiLine: true);
+    final motion = RegExp(r'''\bSemantic\s*=\s*["']MotionPhoto["']''');
+    final length = RegExp(r'''\bLength\s*=\s*["'](\d+)["']''');
+    for (final match in containers.allMatches(meta)) {
+      final tag = match.group(0)!;
+      final size = motion.hasMatch(tag)
+          ? length.firstMatch(tag)?.group(1)
+          : null;
+      if (size != null) videoLen = readLength(size) ?? videoLen;
+    }
+  }
+  if (videoLen == 0 && mpIdx != -1) {
+    final xmpVendor =
+        _findBytes(head, 'http://ns.google.com/photos/1.0/camera/'.codeUnits) >=
+        0;
+    final signaled = RegExp(r'''\bMotionPhoto\s*=\s*["']1["']''')
+        .hasMatch(meta);
+    if (!xmpVendor || !signaled) return;
+  } else if (videoLen == 0) {
+    return;
+  }
+
   item.isMotion = true;
   item.motionPlatform = 'Android';
   item.motionVendor = vendor;
   item.motionType = 'google_container';
   item.motionVideoLength = videoLen;
-  final ftypIdx = _findBytes(head, 'ftyp'.codeUnits);
-  if (ftypIdx != -1) item.motionVideoOffset = ftypIdx - 4;
+  if (videoLen > 0) item.motionVideoOffset = item.size - videoLen;
 }
 
 void _parseApp1(Uint8List d, MediaFile item) {
@@ -519,7 +655,10 @@ void _parseApp1(Uint8List d, MediaFile item) {
     if (marker == 0xD9 || marker == 0xDA) break;
     if (marker == 0xE1) {
       if (p + 10 < d.length &&
-          d[p + 4] == 0x45 && d[p + 5] == 0x78 && d[p + 6] == 0x69 && d[p + 7] == 0x66) {
+          d[p + 4] == 0x45 &&
+          d[p + 5] == 0x78 &&
+          d[p + 6] == 0x69 &&
+          d[p + 7] == 0x66) {
         _parseTiff(d, p + 10, item);
         return;
       }
@@ -576,8 +715,16 @@ void _parseTiff(Uint8List d, int tiff, MediaFile item) {
         if (s != null && s.length >= 19) {
           try {
             final d = DateTime.parse(
-              '${s.substring(0, 4)}-${s.substring(5, 7)}-${s.substring(8, 10)}T${s.substring(11, 19)}');
-            if (_plausibleDate(d.year, d.month, d.day, d.hour, d.minute, d.second)) {
+              '${s.substring(0, 4)}-${s.substring(5, 7)}-${s.substring(8, 10)}T${s.substring(11, 19)}',
+            );
+            if (_plausibleDate(
+              d.year,
+              d.month,
+              d.day,
+              d.hour,
+              d.minute,
+              d.second,
+            )) {
               item.dateTaken = d;
             }
           } catch (_) {}
@@ -589,7 +736,13 @@ void _parseTiff(Uint8List d, int tiff, MediaFile item) {
 }
 
 /// 按 EXIF 类型取宽/高，并挡掉明显不可能是尺寸的值。
-int _dimValue(Uint8List d, int e, bool le, int Function(int) u16, int Function(int) u32) {
+int _dimValue(
+  Uint8List d,
+  int e,
+  bool le,
+  int Function(int) u16,
+  int Function(int) u32,
+) {
   final type = u16(e + 2);
   final v = type == 3 ? u16(e + 8) : (type == 4 ? u32(e + 8) : 0);
   if (v < 16 || v > 100000) return 0; // 交给 JPEG 头兜底
@@ -597,8 +750,15 @@ int _dimValue(Uint8List d, int e, bool le, int Function(int) u16, int Function(i
 }
 
 /// 读 GPS IFD：纬度/经度是 3 个有理数（度/分/秒）。
-void _parseGps(Uint8List d, int gpsIfd, int tiff, MediaFile item, int Function(int) u16,
-    int Function(int) u32, bool le) {
+void _parseGps(
+  Uint8List d,
+  int gpsIfd,
+  int tiff,
+  MediaFile item,
+  int Function(int) u16,
+  int Function(int) u32,
+  bool le,
+) {
   if (gpsIfd <= 0 || gpsIfd + 2 > d.length) return;
   final n = u16(gpsIfd);
   String? latRef, lonRef;
@@ -632,11 +792,18 @@ double? _dms(Uint8List d, int e, int tiff, int Function(int) u32, bool le) {
     if (den == 0) return 0;
     return num / den;
   }
+
   return r(0) + r(1) / 60 + r(2) / 3600;
 }
 
 /// 单个有理数（光圈 / 快门 / 焦距）。
-double? _rational(Uint8List d, int e, int tiff, int Function(int) u32, bool le) {
+double? _rational(
+  Uint8List d,
+  int e,
+  int tiff,
+  int Function(int) u32,
+  bool le,
+) {
   final off = tiff + u32(e + 8);
   if (off + 8 > d.length) return null;
   final num = u32(off), den = u32(off + 4);

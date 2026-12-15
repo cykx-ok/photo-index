@@ -8,9 +8,10 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'desktop_export.dart';
 import 'index_io.dart';
 import 'jobs.dart';
-import 'motion_lab.dart';
+import 'motion_batch.dart';
 import 'scanner.dart';
 import 'similarity.dart';
 
@@ -18,7 +19,8 @@ import 'similarity.dart';
 class EnginePaths {
   /// PHOTO_HOME 只在自动化验收时用：让 App / 测试跑在一份临时目录里，不碰真实数据。
   /// 发布版忽略这个环境变量，永远用真实 HOME。
-  static final home = (kReleaseMode ? null : Platform.environment['PHOTO_HOME']) ??
+  static final home =
+      (kReleaseMode ? null : Platform.environment['PHOTO_HOME']) ??
       Platform.environment['HOME'] ??
       '';
   static String get supportDir => '$home/Library/Application Support/相册小帮手';
@@ -72,7 +74,8 @@ class EnginePaths {
   static set threads(int v) => _threads = v;
 
   /// 给引擎进程用的环境变量：带上本进程 PID，应用被杀时引擎会自己退出
-  static Map<String, String> childEnv([Map<String, String> extra = const {}]) => {
+  static Map<String, String> childEnv([Map<String, String> extra = const {}]) =>
+      {
         ...extra,
         'PHOTOCORE_PARENT_PID': '$pid',
         if (_threads > 0) 'PHOTOCORE_THREADS': '$_threads',
@@ -92,7 +95,6 @@ class FaceCluster {
   /// 没有封面（老索引 / 组内照片都被删）时回落到组内第一张照片。
   final String? cover;
   FaceCluster(this.id, this.count, this.files, {this.cover});
-
 }
 
 class _StorageStats {
@@ -125,7 +127,11 @@ class _StorageStats {
       final size = file.size;
       total += size;
       final video = file.isVideo;
-      final type = video ? '视频' : file.isMotion ? '实况照片' : '普通图片';
+      final type = video
+          ? '视频'
+          : file.isMotion
+          ? '实况照片'
+          : '普通图片';
       typeBytes[type] = typeBytes[type]! + size;
       typeCounts[type] = typeCounts[type]! + 1;
       byFormat[file.suffix] = (byFormat[file.suffix] ?? 0) + size;
@@ -141,7 +147,11 @@ class _StorageStats {
       if (!video) {
         final model = file.model?.trim() ?? '';
         final make = file.make?.trim() ?? '';
-        final device = model.isNotEmpty ? model : make.isNotEmpty ? make : '未知设备';
+        final device = model.isNotEmpty
+            ? model
+            : make.isNotEmpty
+            ? make
+            : '未知设备';
         byDevice[device] = (byDevice[device] ?? 0) + size;
       }
       if (file.gpsLat != null && file.gpsLon != null) {
@@ -149,22 +159,32 @@ class _StorageStats {
         grids.add(((file.gpsLat! * 2).round(), (file.gpsLon! * 2).round()));
       }
       if (largest.length < 5 || size > files[largest.last].size) {
-        final position = largest.indexWhere((other) => files[other].size < size);
+        final position = largest.indexWhere(
+          (other) => files[other].size < size,
+        );
         largest.insert(position < 0 ? largest.length : position, index);
         if (largest.length > 5) largest.removeLast();
       }
     }
     List<MapEntry<String, int>> ranked(Map<String, int> values) =>
-        values.entries.toList()..sort((first, second) => second.value.compareTo(first.value));
+        values.entries.toList()
+          ..sort((first, second) => second.value.compareTo(first.value));
     kinds = Map.unmodifiable(typeBytes);
     counts = Map.unmodifiable(typeCounts);
     formats = Map.unmodifiable(Map.fromEntries(ranked(byFormat).take(6)));
     folders = ranked(byFolder);
     devices = ranked(byDevice);
-    years = [for (final year in byYear.keys.toList()..sort()) MapEntry('$year', byYear[year]!)].reversed.toList();
+    years = [
+      for (final year in byYear.keys.toList()..sort())
+        MapEntry('$year', byYear[year]!),
+    ].reversed.toList();
     months = [
       for (final month in byMonth.keys.toList()..sort())
-        (month: '${month ~/ 100}-${(month % 100).toString().padLeft(2, '0')}', bytes: byMonth[month]!, count: monthCounts[month]!),
+        (
+          month: '${month ~/ 100}-${(month % 100).toString().padLeft(2, '0')}',
+          bytes: byMonth[month]!,
+          count: monthCounts[month]!,
+        ),
     ].reversed.toList();
     coverage = (located: located, grids: grids.length);
   }
@@ -179,17 +199,25 @@ class StorageItem {
 
   /// 可单独删除的项：index / hashes / ocr / thumbs / faces；空串表示不能在这里删。
   final String key;
-  const StorageItem(this.label, this.bytes,
-      {this.isCache = true, this.hint = '', this.key = ''});
+  const StorageItem(
+    this.label,
+    this.bytes, {
+    this.isCache = true,
+    this.hint = '',
+    this.key = '',
+  });
   bool get deletable => key.isNotEmpty;
   bool get clearable => isCache && deletable;
 }
 
-String _fmtCount(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
+String _fmtCount(int n) =>
+    n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
 
 String fmtBytes(int bytes) {
-  if (bytes >= 1024 * 1024 * 1024) return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
-  if (bytes >= 1024 * 1024) return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+  if (bytes >= 1024 * 1024 * 1024)
+    return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
+  if (bytes >= 1024 * 1024)
+    return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
   if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
   return '$bytes B';
 }
@@ -224,6 +252,7 @@ class AppState extends ChangeNotifier {
     _autoThumbKicked = false;
     _bumpData();
   }
+
   int scanErrors = 0;
   bool loadedFromCache = false;
 
@@ -275,7 +304,10 @@ class AppState extends ChangeNotifier {
   Timer? _usageTimer;
 
   void _startUsageSampler() {
-    _usageTimer ??= Timer.periodic(const Duration(seconds: 2), (_) => _sampleUsage());
+    _usageTimer ??= Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _sampleUsage(),
+    );
   }
 
   Future<void> _sampleUsage() async {
@@ -336,6 +368,7 @@ class AppState extends ChangeNotifier {
     _saveSettings();
     notifyListeners();
   }
+
   String _query = '';
   bool _searchInImageText = false;
   String? selectedPath;
@@ -350,8 +383,11 @@ class AppState extends ChangeNotifier {
   }
 
   void _checkSelection() {
-    if (selectedPath == null || (section != Section.photos && section != Section.text)) return;
-    if (!visible.any((file) => file.fullPath == selectedPath)) selectedPath = null;
+    if (selectedPath == null ||
+        (section != Section.photos && section != Section.text))
+      return;
+    if (!visible.any((file) => file.fullPath == selectedPath))
+      selectedPath = null;
   }
 
   bool get searchInImageText => _searchInImageText;
@@ -363,10 +399,17 @@ class AppState extends ChangeNotifier {
   }
 
   String? get similarTarget => _similarTarget;
-  set similarTarget(String? value) { _similarTarget = value; notifyListeners(); }
+  set similarTarget(String? value) {
+    _similarTarget = value;
+    notifyListeners();
+  }
 
   AppState(this.jobs) {
-    similarity = SimilarityEngine(File('${EnginePaths.supportDir}/hashes.json'), helperPath: EnginePaths.core, helperArgs: const ['hash']);
+    similarity = SimilarityEngine(
+      File('${EnginePaths.supportDir}/hashes.json'),
+      helperPath: EnginePaths.core,
+      helperArgs: const ['hash'],
+    );
     jobs.register(JobKind.scan, _runScan);
     jobs.register(JobKind.face, _runFace);
     jobs.register(JobKind.similarity, _runSimilarity);
@@ -374,6 +417,14 @@ class AppState extends ChangeNotifier {
     jobs.register(JobKind.thumbs, _runThumbs);
     jobs.register(JobKind.export, _runExport);
     jobs.addListener(_maybeAutoThumbs);
+    motion.addListener(_onMotionChanged);
+  }
+
+  @override
+  void dispose() {
+    jobs.removeListener(_maybeAutoThumbs);
+    motion.dispose();
+    super.dispose();
   }
 
   String _p(String name) => '${EnginePaths.supportDir}/$name';
@@ -389,7 +440,8 @@ class AppState extends ChangeNotifier {
       await Directory(EnginePaths.supportDir).create(recursive: true);
       final settings = File(_p('settings.json'));
       if (settings.existsSync()) {
-        final j = jsonDecode(await settings.readAsString()) as Map<String, dynamic>;
+        final j =
+            jsonDecode(await settings.readAsString()) as Map<String, dynamic>;
         // 上次停在哪个页面：恢复不了就回照片（枚举名改了也不会崩）
         final savedSection = j['section'] as String?;
         if (savedSection != null) {
@@ -411,12 +463,17 @@ class AppState extends ChangeNotifier {
         photoKind = j['photoKind'] as String? ?? 'all';
         byDay = j['byDay'] as bool? ?? true;
         final extent = j['thumbnailExtent'];
-        if (extent is num && const [120, 180, 260].contains(extent)) thumbnailExtent = extent.toDouble();
+        if (extent is num && const [120, 180, 260].contains(extent))
+          thumbnailExtent = extent.toDouble();
         autoThumbs = j['autoThumbs'] as bool? ?? false;
         setupPrompt = j['setupPrompt'] as bool? ?? true;
         parallelism = j['parallelism'] as int? ?? 0;
-        indexCreatedAt = DateTime.tryParse(j['indexCreatedAt'] as String? ?? '');
-        indexUpdatedAt = DateTime.tryParse(j['indexUpdatedAt'] as String? ?? '');
+        indexCreatedAt = DateTime.tryParse(
+          j['indexCreatedAt'] as String? ?? '',
+        );
+        indexUpdatedAt = DateTime.tryParse(
+          j['indexUpdatedAt'] as String? ?? '',
+        );
         exportScope = j['exportScope'] as String? ?? 'all';
         exportYear = j['exportYear'] as int?;
         exportCluster = j['exportCluster'] as int?;
@@ -426,7 +483,11 @@ class AppState extends ChangeNotifier {
         _settingsOcrCount = j['ocrCount'] as int? ?? 0;
       }
       EnginePaths.threads = parallelism;
-      final hashes = SimilarityEngine.load(File(_p('hashes.json')), helperPath: EnginePaths.core, helperArgs: const ['hash']);
+      final hashes = SimilarityEngine.load(
+        File(_p('hashes.json')),
+        helperPath: EnginePaths.core,
+        helperArgs: const ['hash'],
+      );
       final cacheFile = File(_p('scan-cache.json'));
       if (root.isNotEmpty && cacheFile.existsSync()) {
         final restored = await _restoreLibrary(cacheFile.path, root);
@@ -456,13 +517,18 @@ class AppState extends ChangeNotifier {
     unawaited(refreshCloudBackup());
     _restoreLastExport();
     if (ocrCount == 0) {
-      unawaited(Future<void>.delayed(const Duration(milliseconds: 1500), _countOcrLazy));
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 1500), _countOcrLazy),
+      );
     }
     notifyListeners();
     _maybeAutoThumbs();
     // 打开即用：界面先用上次的索引。然后在后台快速比对文件大小和修改时间
     // （不重新解析、不重新加载），有新照片就自动补进索引并接着分析。
-    if (root.isNotEmpty && loadedFromCache) unawaited(Future.delayed(const Duration(milliseconds: 800), checkForNewPhotos));
+    if (root.isNotEmpty && loadedFromCache)
+      unawaited(
+        Future.delayed(const Duration(milliseconds: 800), checkForNewPhotos),
+      );
   }
 
   Future<void> setRoot(String path) async {
@@ -472,6 +538,7 @@ class AppState extends ChangeNotifier {
       photoKind = 'all';
       selectedPath = null;
       _query = '';
+      resetExportBatch();
     }
     root = path;
     files = [];
@@ -486,8 +553,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  static Future<(Map<String, Map<String, dynamic>>, List<MediaFile>)> _restoreLibrary(String file, String root) => Isolate.run(() {
-    final data = jsonDecode(File(file).readAsStringSync()) as Map<String, dynamic>;
+  static Future<(Map<String, Map<String, dynamic>>, List<MediaFile>)>
+  _restoreLibrary(String file, String root) => Isolate.run(() {
+    final data =
+        jsonDecode(File(file).readAsStringSync()) as Map<String, dynamic>;
     final cache = <String, Map<String, dynamic>>{};
     final restored = <MediaFile>[];
     for (final entry in data.entries) {
@@ -496,11 +565,15 @@ class AppState extends ChangeNotifier {
       if (row is! Map<String, dynamic>) continue;
       cache[path] = row;
       final name = path.substring(path.lastIndexOf('/') + 1);
-      final relative = path.startsWith('$root/') ? path.substring(root.length + 1) : path;
+      final relative = path.startsWith('$root/')
+          ? path.substring(root.length + 1)
+          : path;
       final item = MediaFile.fromJson(path, relative, name, row);
       if (item != null) restored.add(item);
     }
-    restored.sort((first, second) => second.effectiveDate.compareTo(first.effectiveDate));
+    restored.sort(
+      (first, second) => second.effectiveDate.compareTo(first.effectiveDate),
+    );
     return (cache, restored);
   });
 
@@ -521,6 +594,7 @@ class AppState extends ChangeNotifier {
   /// 扫描完成后是否自动开始相似度和文字识别。默认关：不再偷偷在后台跑，
   /// 由首次启动的「准备工作」面板或用户在任务页自己决定。
   bool autoAnalyze = false;
+
   /// 照片（非截图）的文字识别是否用精确模式；默认快速模式，速度快 4 倍。
   bool accuratePhotos = false;
 
@@ -574,7 +648,9 @@ class AppState extends ChangeNotifier {
   /// 首页准备面板/任务页选择的任务：一个一个来，避免几个大任务同时抢 CPU。
   Future<void> runSetupQueue(List<JobKind> kinds) async {
     for (final k in kinds) {
-      if (jobs[k].state == JobState.done || jobs[k].state == JobState.unavailable) continue;
+      if (jobs[k].state == JobState.done ||
+          jobs[k].state == JobState.unavailable)
+        continue;
       await jobs.start(k);
     }
   }
@@ -664,6 +740,7 @@ class AppState extends ChangeNotifier {
 
   /// 界面改了导出选项后调这个：落盘 + 通知（省得界面层碰私有方法）。
   void saveExportPrefs() {
+    resetExportBatch();
     _saveSettings();
     notifyListeners();
   }
@@ -672,35 +749,39 @@ class AppState extends ChangeNotifier {
     try {
       // 先写临时文件再改名：写一半崩了也不会留下半截 JSON
       final tmp = File(_p('settings.json.tmp'));
-      tmp.writeAsStringSync(jsonEncode({
-        'root': root,
-        'autoAnalyze': autoAnalyze,
-        'accuratePhotos': accuratePhotos,
-        'themeMode': themeMode,
-        'photoKind': photoKind,
-        'byDay': byDay,
-        'thumbnailExtent': thumbnailExtent,
-        'autoThumbs': autoThumbs,
-        'setupPrompt': setupPrompt,
-        'parallelism': parallelism,
-        'indexCreatedAt': indexCreatedAt?.toIso8601String(),
-        'indexUpdatedAt': indexUpdatedAt?.toIso8601String(),
-        'exportScope': exportScope,
-        'exportYear': exportYear,
-        'exportCluster': exportCluster,
-        'exportPx': exportPx,
-        'exportQuality': exportQuality,
-        'exportKeepMeta': exportKeepMeta,
-        'ocrCount': ocrCount,
-        // 记住上次停在哪个页面：重启后回到原处，而不是每次都跳回照片
-        'section': section.name,
-      }));
+      tmp.writeAsStringSync(
+        jsonEncode({
+          'root': root,
+          'autoAnalyze': autoAnalyze,
+          'accuratePhotos': accuratePhotos,
+          'themeMode': themeMode,
+          'photoKind': photoKind,
+          'byDay': byDay,
+          'thumbnailExtent': thumbnailExtent,
+          'autoThumbs': autoThumbs,
+          'setupPrompt': setupPrompt,
+          'parallelism': parallelism,
+          'indexCreatedAt': indexCreatedAt?.toIso8601String(),
+          'indexUpdatedAt': indexUpdatedAt?.toIso8601String(),
+          'exportScope': exportScope,
+          'exportYear': exportYear,
+          'exportCluster': exportCluster,
+          'exportPx': exportPx,
+          'exportQuality': exportQuality,
+          'exportKeepMeta': exportKeepMeta,
+          'ocrCount': ocrCount,
+          // 记住上次停在哪个页面：重启后回到原处，而不是每次都跳回照片
+          'section': section.name,
+        }),
+      );
       tmp.renameSync(_p('settings.json'));
     } catch (_) {}
   }
 
   MediaFile? byPath(String path) {
-    final index = _filesByPath ??= {for (final file in files) file.fullPath: file};
+    final index = _filesByPath ??= {
+      for (final file in files) file.fullPath: file,
+    };
     return index[path];
   }
 
@@ -725,24 +806,29 @@ class AppState extends ChangeNotifier {
     final cached = _visScope == scope ? _visCache : null;
     if (cached != null && normalized == _visQuery) return cached;
     final narrow = cached != null && normalized.startsWith(_visQuery);
-    final base = narrow ? cached : switch (section) {
-      Section.people || Section.similar => const <MediaFile>[],
-      Section.text => files.where((f) => (ocr[f.fullPath] ?? '').isNotEmpty),
-      Section.photos => switch (photoKind) {
-          'video' => files.where((f) => f.isVideo),
-          'image' => files.where((f) => f.isImage && !f.isVideo),
-          'motion' => files.where((f) => f.isMotion),
-          _ => files,
-        },
-      _ => files,
-    };
+    final base = narrow
+        ? cached
+        : switch (section) {
+            Section.people || Section.similar => const <MediaFile>[],
+            Section.text => files.where(
+              (f) => (ocr[f.fullPath] ?? '').isNotEmpty,
+            ),
+            Section.photos => switch (photoKind) {
+              'video' => files.where((f) => f.isVideo),
+              'image' => files.where((f) => f.isImage && !f.isVideo),
+              'motion' => files.where((f) => f.isMotion),
+              _ => files,
+            },
+            _ => files,
+          };
     final terms = normalized.split(_termSeparator).toSet();
     final result = normalized.isEmpty
         ? base.toList()
         : base.where((f) {
             String? recognized;
             for (final term in terms) {
-              if (section != Section.text && f.searchBlob.contains(term)) continue;
+              if (section != Section.text && f.searchBlob.contains(term))
+                continue;
               if (section != Section.text && !searchInImageText) return false;
               recognized ??= (ocr[f.fullPath] ?? '').toLowerCase();
               if (!recognized.contains(term)) return false;
@@ -759,7 +845,8 @@ class AppState extends ChangeNotifier {
 
   /// 检查新增或变动的照片：只读文件大小和修改时间，没变的不重新解析，通常几秒内完成。
   void checkForNewPhotos() {
-    if (root.isNotEmpty && !jobs[JobKind.scan].isRunning) jobs.start(JobKind.scan);
+    if (root.isNotEmpty && !jobs[JobKind.scan].isRunning)
+      jobs.start(JobKind.scan);
   }
 
   Future<void> _runScan(Job job) async {
@@ -791,11 +878,10 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (!unchanged) _scanSaved = await _writeJson(_p('scan-cache.json'), _cache);
+    if (!unchanged)
+      _scanSaved = await _writeJson(_p('scan-cache.json'), _cache);
     final changed = result.refreshed;
-    lastScanMessage = changed == 0
-        ? '没有发现新增或变动的照片'
-        : '发现 $changed 张新增或变动的照片';
+    lastScanMessage = changed == 0 ? '没有发现新增或变动的照片' : '发现 $changed 张新增或变动的照片';
     if (changed > 0) {
       // 只有真的有新照片才更新“索引时间”，否则每次打开都会变成“刚刚更新”
       indexUpdatedAt = DateTime.now();
@@ -806,12 +892,16 @@ class AppState extends ChangeNotifier {
       _saveSettings();
     }
     loadedFromCache = true;
-    job.finish(JobState.done, note: '${_fmtCount(files.length)} 张照片 · ${result.elapsed.inSeconds} 秒');
+    job.finish(
+      JobState.done,
+      note: '${_fmtCount(files.length)} 张照片 · ${result.elapsed.inSeconds} 秒',
+    );
     if (autoAnalyze) {
       if (changed > 0 || jobs[JobKind.similarity].state == JobState.idle) {
         unawaited(jobs.start(JobKind.similarity));
       }
-      if (jobs[JobKind.ocr].state == JobState.idle) unawaited(jobs.start(JobKind.ocr));
+      if (jobs[JobKind.ocr].state == JobState.idle)
+        unawaited(jobs.start(JobKind.ocr));
       // 人脸也自动接着做：已分析过的照片会跳过，只处理新的，可以在任务中心随时暂停
       // 每次启动都跑一遍：引擎会跳过已扫过的照片，没新照片时只做一次重聚类（约 2 秒），
       // 这样人物页的簇永远和当前算法一致；用户手动暂停过则不打扰。
@@ -831,10 +921,15 @@ class AppState extends ChangeNotifier {
   // 类型计数：侧栏/工具条/顶栏都要用，1.8 万张每次重算会拖慢重建，
   // 按数据版本缓存一份。
   int _countsVersion = -1;
-  int _imageCount = 0, _videoCount = 0, _motionCount = 0, _motionAndroid = 0, _motionIos = 0;
+  int _imageCount = 0,
+      _videoCount = 0,
+      _motionCount = 0,
+      _motionAndroid = 0,
+      _motionIos = 0,
+      _motionSplittable = 0;
   void _ensureCounts() {
     if (_countsVersion == _dataVersion) return;
-    var img = 0, vid = 0, mot = 0, and_ = 0, ios = 0;
+    var img = 0, vid = 0, mot = 0, and_ = 0, ios = 0, splittable = 0;
     for (final f in files) {
       if (f.isVideo) {
         vid++;
@@ -843,6 +938,7 @@ class AppState extends ChangeNotifier {
       }
       if (f.isMotion) {
         mot++;
+        if (canSplitMotion(f)) splittable++;
         if (f.motionPlatform == 'Android') {
           and_++;
         } else if (f.motionPlatform == 'iOS') {
@@ -855,14 +951,39 @@ class AppState extends ChangeNotifier {
     _motionCount = mot;
     _motionAndroid = and_;
     _motionIos = ios;
+    _motionSplittable = splittable;
     _countsVersion = _dataVersion;
   }
 
-  int get imageCount { _ensureCounts(); return _imageCount; }
-  int get videoCount { _ensureCounts(); return _videoCount; }
-  int get motionCount { _ensureCounts(); return _motionCount; }
-  int get motionAndroidCount { _ensureCounts(); return _motionAndroid; }
-  int get motionIosCount { _ensureCounts(); return _motionIos; }
+  int get imageCount {
+    _ensureCounts();
+    return _imageCount;
+  }
+
+  int get videoCount {
+    _ensureCounts();
+    return _videoCount;
+  }
+
+  int get motionCount {
+    _ensureCounts();
+    return _motionCount;
+  }
+
+  int get motionAndroidCount {
+    _ensureCounts();
+    return _motionAndroid;
+  }
+
+  int get motionIosCount {
+    _ensureCounts();
+    return _motionIos;
+  }
+
+  int get motionSplittableCount {
+    _ensureCounts();
+    return _motionSplittable;
+  }
 
   Future<void> _runSimilarity(Job job) async {
     final candidates = images;
@@ -878,13 +999,16 @@ class AppState extends ChangeNotifier {
       onExit: (p) => job.pids.remove(p),
     );
     job.setCurrent(null);
-    job.finish(complete ? JobState.done : JobState.paused,
-        note: complete ? '已计算 ${_fmtCount(similarity.hashes.length)} 张' : '已暂停');
+    job.finish(
+      complete ? JobState.done : JobState.paused,
+      note: complete ? '已计算 ${_fmtCount(similarity.hashes.length)} 张' : '已暂停',
+    );
     notifyListeners();
     if (complete) await refreshDuplicates();
   }
 
-  List<(MediaFile, int)> similarTo(MediaFile target) => similarity.findSimilar(target, images);
+  List<(MediaFile, int)> similarTo(MediaFile target) =>
+      similarity.findSimilar(target, images);
 
   List<List<MediaFile>> get duplicateGroups => _duplicateGroups;
 
@@ -907,18 +1031,22 @@ class AppState extends ChangeNotifier {
     final groups = await similarity.duplicateGroupPaths(images);
     _duplicateGroups = [
       for (final g in groups)
-        _sortNewestFirst([for (final p in g) if (byPath(p) case final f?) f])
+        _sortNewestFirst([
+          for (final p in g)
+            if (byPath(p) case final f?) f,
+        ]),
     ];
     duplicatesReady = true;
     notifyListeners();
   }
 
   List<MediaFile> _sortNewestFirst(List<MediaFile> list) =>
-    list..sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
+      list..sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
 
   // ---------- 图中文字 ----------
 
-  bool isShot(MediaFile f) => f.name.toLowerCase().contains('screenshot') || f.suffix == '.png';
+  bool isShot(MediaFile f) =>
+      f.name.toLowerCase().contains('screenshot') || f.suffix == '.png';
 
   /// 截图最可能有文字，先识别。
   List<MediaFile> get ocrCandidates {
@@ -935,7 +1063,9 @@ class AppState extends ChangeNotifier {
       return;
     }
     await ensureOcr();
-    final candidates = ocrCandidates.where((f) => !ocr.containsKey(f.fullPath)).toList();
+    final candidates = ocrCandidates
+        .where((f) => !ocr.containsKey(f.fullPath))
+        .toList();
     if (candidates.isEmpty) {
       job.update(done: ocr.length, total: ocr.length);
       job.finish(JobState.done, note: '已识别 ${_fmtCount(ocr.length)} 张图片');
@@ -949,30 +1079,49 @@ class AppState extends ChangeNotifier {
     var savedAt = 0;
     final workers = effectiveParallelism.clamp(1, 8);
 
-    Future<void> runPhase(List<MediaFile> list, {required bool fast, required String note}) async {
+    Future<void> runPhase(
+      List<MediaFile> list, {
+      required bool fast,
+      required String note,
+    }) async {
       if (list.isEmpty || job.shouldStop) return;
       job.update(note: note);
       final futures = <Future<void>>[];
       for (int w = 0; w < workers; w++) {
         final chunk = [for (int i = w; i < list.length; i += workers) list[i]];
         if (chunk.isEmpty) continue;
-        futures.add(_ocrWorker(chunk, job: job, fast: fast, shouldStop: () => job.shouldStop, onLine: (path, text) {
-          ocr[path] = text;
-          if (_visScope?.$1 == Section.text || (_visScope?.$3 == true && _visQuery.isNotEmpty)) {
-            _visCache = null;
-          }
-          processed++;
-          if (processed % 5 == 0) job.setCurrent(path);
-          if (processed % 12 == 0 && text.isNotEmpty) job.addRecent(text.length > 40 ? '${text.substring(0, 40)}…' : text);
-          if (processed % 20 == 0) job.update(done: processed);
-          if (processed % 200 == 0 && (section == Section.text || searchInImageText || selectedPath != null)) {
-            notifyListeners();
-          }
-          if (processed - savedAt >= 500) {
-            savedAt = processed;
-            unawaited(_writeJson(_p('ocr.json'), ocr));
-          }
-        }));
+        futures.add(
+          _ocrWorker(
+            chunk,
+            job: job,
+            fast: fast,
+            shouldStop: () => job.shouldStop,
+            onLine: (path, text) {
+              ocr[path] = text;
+              if (_visScope?.$1 == Section.text ||
+                  (_visScope?.$3 == true && _visQuery.isNotEmpty)) {
+                _visCache = null;
+              }
+              processed++;
+              if (processed % 5 == 0) job.setCurrent(path);
+              if (processed % 12 == 0 && text.isNotEmpty)
+                job.addRecent(
+                  text.length > 40 ? '${text.substring(0, 40)}…' : text,
+                );
+              if (processed % 20 == 0) job.update(done: processed);
+              if (processed % 200 == 0 &&
+                  (section == Section.text ||
+                      searchInImageText ||
+                      selectedPath != null)) {
+                notifyListeners();
+              }
+              if (processed - savedAt >= 500) {
+                savedAt = processed;
+                unawaited(_writeJson(_p('ocr.json'), ocr));
+              }
+            },
+          ),
+        );
       }
       await Future.wait(futures);
     }
@@ -988,8 +1137,10 @@ class AppState extends ChangeNotifier {
     _bumpData();
     job.setCurrent(null);
     job.update(done: processed);
-    job.finish(stopped ? JobState.paused : JobState.done,
-        note: stopped ? '已暂停' : '已识别 ${_fmtCount(ocr.length)} 张图片');
+    job.finish(
+      stopped ? JobState.paused : JobState.done,
+      note: stopped ? '已暂停' : '已识别 ${_fmtCount(ocr.length)} 张图片',
+    );
     notifyListeners();
   }
 
@@ -1006,11 +1157,14 @@ class AppState extends ChangeNotifier {
     try {
       // 进程内只开 2 条线程：实测 8 进程×2 线程 比 8 进程×8 线程快 3 倍
       // （Vision 自己已经会用满多核，再叠线程只会在 8 个核上互相抢）。
-      process = await Process.start(EnginePaths.core, ['ocr'],
-          environment: EnginePaths.childEnv({
-            if (fast) 'OCR_FAST': '1',
-            'PHOTOCORE_THREADS': '2',
-          }));
+      process = await Process.start(
+        EnginePaths.core,
+        ['ocr'],
+        environment: EnginePaths.childEnv({
+          if (fast) 'OCR_FAST': '1',
+          'PHOTOCORE_THREADS': '2',
+        }),
+      );
     } catch (_) {
       return;
     }
@@ -1030,14 +1184,18 @@ class AppState extends ChangeNotifier {
       watchdog?.cancel();
       watchdog = Timer(const Duration(minutes: 2), () => process.kill());
     }
+
     feed();
-    final out = process.stdout.transform(utf8.decoder).transform(const LineSplitter()).forEach((line) {
-      final tab = line.indexOf('\t');
-      if (tab <= 0) return;
-      onLine(line.substring(0, tab), line.substring(tab + 1));
-      got++;
-      feed();
-    });
+    final out = process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .forEach((line) {
+          final tab = line.indexOf('\t');
+          if (tab <= 0) return;
+          onLine(line.substring(0, tab), line.substring(tab + 1));
+          got++;
+          feed();
+        });
     // 报错输出必须持续读走，否则管道满了助手会被卡住
     final err = process.stderr.drain<void>();
     try {
@@ -1056,10 +1214,13 @@ class AppState extends ChangeNotifier {
     watchdog?.cancel();
     stopWatch.cancel();
     if (shouldStop()) process.kill();
-    await process.exitCode.timeout(const Duration(seconds: 10), onTimeout: () {
-      process.kill();
-      return -1;
-    });
+    await process.exitCode.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () {
+        process.kill();
+        return -1;
+      },
+    );
     job.pids.remove(process.pid);
   }
 
@@ -1109,8 +1270,9 @@ class AppState extends ChangeNotifier {
         final batch = list.skip(i).take(chunk).toList();
         Process process;
         try {
-          process = await Process.start(EnginePaths.core, ['thumb'],
-              environment: EnginePaths.childEnv({'PHOTOCORE_THUMBS': '1'}));
+          process = await Process.start(EnginePaths.core, [
+            'thumb',
+          ], environment: EnginePaths.childEnv({'PHOTOCORE_THUMBS': '1'}));
         } catch (_) {
           return;
         }
@@ -1120,7 +1282,9 @@ class AppState extends ChangeNotifier {
         final dstToSrc = <String, String>{
           for (final f in batch) thumbPathOf(f.fullPath): f.fullPath,
         };
-        final stopWatch = Timer.periodic(const Duration(milliseconds: 300), (_) {
+        final stopWatch = Timer.periodic(const Duration(milliseconds: 300), (
+          _,
+        ) {
           if (job.shouldStop && !killed) {
             killed = true;
             process.kill();
@@ -1130,31 +1294,33 @@ class AppState extends ChangeNotifier {
             .transform(utf8.decoder)
             .transform(const LineSplitter())
             .listen((line) {
-          done++;
-          // 视频那几行多一列时长（毫秒），顺手记下来给网格显示 0:12。
-          final tab = line.indexOf('\t');
-          if (tab >= 0 && line.startsWith('1', tab + 1)) {
-            final output = line.substring(0, tab);
-            _thumbnailNames.add(output.substring(output.lastIndexOf('/') + 1));
-          }
-          if (tab >= 0 && line.indexOf('\t', tab + 1) > tab) {
-            final parts = line.split('\t');
-            final ms = int.tryParse(parts.last.trim());
-            final src = parts.length >= 3 ? dstToSrc[parts[0]] : null;
-            if (ms != null && ms > 0 && src != null) {
-              videoDurations[src] = ms;
-              durDirty = true;
-            }
-          }
-          if (done % 10 == 0) job.update(done: done);
-          if (done % 200 == 0) {
-            if (durDirty) {
-              durDirty = false;
-              _saveVideoMeta();
-            }
-            notifyListeners();
-          }
-        });
+              done++;
+              // 视频那几行多一列时长（毫秒），顺手记下来给网格显示 0:12。
+              final tab = line.indexOf('\t');
+              if (tab >= 0 && line.startsWith('1', tab + 1)) {
+                final output = line.substring(0, tab);
+                _thumbnailNames.add(
+                  output.substring(output.lastIndexOf('/') + 1),
+                );
+              }
+              if (tab >= 0 && line.indexOf('\t', tab + 1) > tab) {
+                final parts = line.split('\t');
+                final ms = int.tryParse(parts.last.trim());
+                final src = parts.length >= 3 ? dstToSrc[parts[0]] : null;
+                if (ms != null && ms > 0 && src != null) {
+                  videoDurations[src] = ms;
+                  durDirty = true;
+                }
+              }
+              if (done % 10 == 0) job.update(done: done);
+              if (done % 200 == 0) {
+                if (durDirty) {
+                  durDirty = false;
+                  _saveVideoMeta();
+                }
+                notifyListeners();
+              }
+            });
         process.stderr.drain<void>();
         try {
           for (final f in batch) {
@@ -1165,10 +1331,13 @@ class AppState extends ChangeNotifier {
         if (job.shouldStop) process.kill();
         await lines.asFuture<void>().catchError((_) {});
         stopWatch.cancel();
-        await process.exitCode.timeout(const Duration(seconds: 120), onTimeout: () {
-          process.kill();
-          return -1;
-        });
+        await process.exitCode.timeout(
+          const Duration(seconds: 120),
+          onTimeout: () {
+            process.kill();
+            return -1;
+          },
+        );
         job.pids.remove(process.pid);
         if (durDirty) _saveVideoMeta();
       }
@@ -1176,13 +1345,17 @@ class AppState extends ChangeNotifier {
 
     final groups = <List<MediaFile>>[];
     for (var w = 0; w < workers; w++) {
-      groups.add([for (var i = w; i < pending.length; i += workers) pending[i]]);
+      groups.add([
+        for (var i = w; i < pending.length; i += workers) pending[i],
+      ]);
     }
     await Future.wait(groups.map(worker));
 
     job.update(done: done);
-    job.finish(job.shouldStop ? JobState.paused : JobState.done,
-        note: job.shouldStop ? '已暂停' : '缩略图缓存完成，浏览会更顺');
+    job.finish(
+      job.shouldStop ? JobState.paused : JobState.done,
+      note: job.shouldStop ? '已暂停' : '缩略图缓存完成，浏览会更顺',
+    );
     notifyListeners();
   }
 
@@ -1204,7 +1377,9 @@ class AppState extends ChangeNotifier {
       if (!f.existsSync()) return;
       final n = await Isolate.run(() {
         final index = jsonDecode(f.readAsStringSync()) as Map;
-        return index.values.where((value) => value is String && value.isNotEmpty).length;
+        return index.values
+            .where((value) => value is String && value.isNotEmpty)
+            .length;
       });
       if (n <= 0 || ocrLoaded || _ocrLoading != null) return;
       ocrCount = n;
@@ -1213,7 +1388,6 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     } catch (_) {}
   }
-
 
   /// 真正把文字识别结果读进内存。重复调用只会读一次。
   Future<void> ensureOcr() {
@@ -1261,8 +1435,9 @@ class AppState extends ChangeNotifier {
   /// 最近一次云端备份记录（cloud_backup.json），由助手把导出包传到网盘后回写。
   Map<String, dynamic>? cloudBackup;
 
-  double get exportSavedRatio =>
-      exportInBytes <= 0 ? 0 : (1 - exportOutBytes / exportInBytes).clamp(0.0, 1.0);
+  double get exportSavedRatio => exportInBytes <= 0
+      ? 0
+      : (1 - exportOutBytes / exportInBytes).clamp(0.0, 1.0);
 
   List<MediaFile> exportTargets() {
     Iterable<MediaFile> base = files.where((f) => f.isImage);
@@ -1271,11 +1446,15 @@ class AppState extends ChangeNotifier {
         base = base.where((f) => f.isMotion);
       case 'year':
         final y = exportYear;
-        if (y != null) base = base.where((f) => f.effectiveDate.year == y);
+        base = y == null
+            ? const []
+            : base.where((f) => f.effectiveDate.year == y);
       case 'person':
         final id = exportCluster;
         final c = clusters.where((c) => c.id == id).firstOrNull;
-        if (c != null) {
+        if (c == null) {
+          base = const [];
+        } else {
           final want = c.files.toSet();
           base = base.where((f) => want.contains(f.fullPath));
         }
@@ -1285,164 +1464,153 @@ class AppState extends ChangeNotifier {
     return base.toList();
   }
 
-  /// 某张照片的导出目标路径：保留子目录结构；后缀不是 .jpg 时带上原后缀，
-  /// 免得 IMG_0001.heic 和 IMG_0001.jpg 撞成同一个文件。
-  String exportPathOf(MediaFile f, String dir) {
-    final rel = f.relPath;
-    final dot = rel.lastIndexOf('.');
-    final bare = dot > 0 ? rel.substring(0, dot) : rel;
-    final ext = dot > 0 ? rel.substring(dot).toLowerCase() : '';
-    final name = (ext == '.jpg' || ext == '.jpeg') ? bare : '${bare}_${ext.replaceAll('.', '')}';
-    return '$dir/$name.jpg';
-  }
+  DesktopExport? _exportBatch;
+  bool _exportArchiving = false;
+  bool get exportArchiving => _exportArchiving;
+  bool get canArchiveExport =>
+      !_exportArchiving &&
+      !jobs[JobKind.export].isRunning &&
+      exportDir != null &&
+      exportOutBytes > 0;
 
-  String _exportStamp() {
-    final t = DateTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}-${two(t.minute)}';
+  void resetExportBatch() {
+    if (_exportArchiving || jobs[JobKind.export].isRunning) return;
+    _exportBatch = null;
+    exportDir = null;
+    exportZipPath = null;
+    exportInBytes = 0;
+    exportOutBytes = 0;
+    exportFailed = 0;
+    jobs.reset(JobKind.export);
   }
 
   Future<void> _runExport(Job job) async {
+    if (_exportArchiving) {
+      job.finish(JobState.error, note: '请等待当前压缩包完成后再导出。');
+      return;
+    }
     if (!EnginePaths.coreAvailable) {
-      job.finish(JobState.unavailable, note: '没有找到引擎');
+      job.finish(JobState.error, note: '没有找到导出引擎，请检查安装包。');
       return;
     }
-    final targets = exportTargets();
-    if (targets.isEmpty) {
-      job.finish(JobState.done, note: '这个范围内没有可导出的照片');
-      return;
-    }
-    final dir = exportDir ?? '${EnginePaths.home}/Pictures/相册导出/${_exportStamp()}';
-    exportDir = dir;
-    try {
-      await Directory(dir).create(recursive: true);
-    } catch (e) {
-      job.finish(JobState.error, note: '建目录失败：$e');
-      return;
-    }
-    exportZipPath = null;
-    exportFailed = 0;
-    exportInBytes = 0;
-    exportOutBytes = 0;
-
-    final pending = <MediaFile>[];
-    for (final f in targets) {
-      final out = File(exportPathOf(f, dir));
-      // 断点续传：上次已经写好的文件直接跳过，不再重复解码一遍
-      if (!(out.existsSync() && out.lengthSync() > 0)) pending.add(f);
-    }
-    final skipped = targets.length - pending.length;
-    job.update(
-        done: skipped,
-        total: targets.length,
-        note: '共 ${_fmtCount(targets.length)} 张 · 长边 ${exportPx == 0 ? '原尺寸' : '${exportPx}px'} · '
-            '质量 ${(exportQuality * 100).round()}%');
-    notifyListeners();
-    if (pending.isEmpty) {
-      job.finish(JobState.done, note: '这些照片已经导出过了');
-      return;
-    }
-
-    var done = skipped;
-    const chunk = 80; // 引擎一次读一批：进度更细，暂停也不会丢太多活
-    for (var i = 0; i < pending.length; i += chunk) {
-      if (job.shouldStop) break;
-      final end = i + chunk < pending.length ? i + chunk : pending.length;
-      final batch = pending.sublist(i, end);
-      Process process;
-      try {
-        process = await Process.start(EnginePaths.core, ['export'],
-            environment: EnginePaths.childEnv({
-              'PHOTOCORE_EXPORT_PX': '$exportPx',
-              'PHOTOCORE_EXPORT_Q': exportQuality.toStringAsFixed(2),
-              if (exportKeepMeta) 'PHOTOCORE_EXPORT_META': '1',
-            }));
-      } catch (e) {
-        job.finish(JobState.error, note: '启动引擎失败：$e');
+    final options = (
+      pixels: exportPx,
+      quality: exportQuality,
+      keepMetadata: exportKeepMeta,
+    );
+    final existing = _exportBatch;
+    final DesktopExport batch;
+    if (existing != null &&
+        existing.options == options &&
+        job.done < existing.total) {
+      batch = existing;
+    } else {
+      final targets = exportTargets();
+      if (targets.isEmpty) {
+        job.update(done: 0, total: 0);
+        job.finish(JobState.done, note: '这个范围内没有可导出的照片。');
         return;
       }
-      job.pids.add(process.pid);
-      var killed = false;
-      final stopWatch = Timer.periodic(const Duration(milliseconds: 300), (_) {
-        if (job.shouldStop && !killed) {
-          killed = true;
-          process.kill();
-        }
-      });
-      final sub = process.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) {
-        final parts = line.split('\t');
-        if (parts.length < 3) return;
-        exportInBytes += int.tryParse(parts[1]) ?? 0;
-        final outBytes = int.tryParse(parts[2]) ?? 0;
-        if (outBytes <= 0) exportFailed++;
-        exportOutBytes += outBytes;
-        done++;
-        if (done % 5 == 0) {
-          job.update(
-              done: done,
-              note: '已写出 ${fmtBytes(exportOutBytes)} · 省下 ${(exportSavedRatio * 100).round()}%');
-        }
-        if (done % 40 == 0) notifyListeners();
-      });
-      process.stderr.drain<void>();
+      final parent = '${EnginePaths.home}/Pictures/相册导出';
       try {
-        for (final f in batch) {
-          process.stdin.writeln('${f.fullPath}\t${exportPathOf(f, dir)}');
-        }
-        await process.stdin.close();
-      } catch (_) {}
-      if (job.shouldStop) process.kill();
-      await sub.asFuture<void>().catchError((_) {});
-      stopWatch.cancel();
-      await process.exitCode.timeout(const Duration(seconds: 180), onTimeout: () {
-        process.kill();
-        return -1;
-      });
-      job.pids.remove(process.pid);
-      notifyListeners();
+        final dir = await _createOutput(parent, '菜鱼副本');
+        batch = DesktopExport(Directory(dir), targets, options);
+      } on FileSystemException {
+        job.finish(JobState.error, note: '无法创建导出目录，请检查权限和磁盘空间。');
+        return;
+      }
+      _exportBatch = batch;
+      exportDir = batch.directory.path;
+    }
+    exportZipPath = null;
+    void progress() {
+      exportInBytes = batch.inputBytes;
+      exportOutBytes = batch.outputBytes;
+      exportFailed = batch.failures;
+      job.update(
+        done: batch.completed,
+        total: batch.total,
+        note: job.shouldStop ? '正在暂停…' : '已写出 ${fmtBytes(exportOutBytes)}',
+      );
     }
 
-    job.update(done: done, total: targets.length);
+    String? problem;
     try {
-      File(_p('export-last.json')).writeAsStringSync(jsonEncode({
-        'at': DateTime.now().toIso8601String(),
-        'dir': dir,
-        'total': targets.length,
-        'inBytes': exportInBytes,
-        'outBytes': exportOutBytes,
-      }));
-    } catch (_) {}
-    final failedAll = done > 0 && exportOutBytes == 0;
-    job.finish(
-        job.shouldStop
-            ? JobState.paused
-            : (failedAll ? JobState.error : JobState.done),
-        note: job.shouldStop
-            ? '已暂停，继续会接着导出没写完的部分'
-            : failedAll
-                ? '导出失败：引擎没有写出文件，检查导出目录权限'
-                : '导出完成：${fmtBytes(exportInBytes)} → ${fmtBytes(exportOutBytes)}'
-                    '${exportFailed > 0 ? ' · $exportFailed 张失败' : ''}');
+      await batch.run(
+        launch: (config) => Process.start(
+          EnginePaths.core,
+          ['export'],
+          environment: {
+            ...EnginePaths.childEnv({
+              'PHOTOCORE_EXPORT_PX': '${config.pixels}',
+              'PHOTOCORE_EXPORT_Q': config.quality.toStringAsFixed(2),
+              if (config.keepMetadata) 'PHOTOCORE_EXPORT_META': '1',
+            }),
+          },
+          includeParentEnvironment: false,
+        ),
+        shouldStop: () => job.shouldStop,
+        processChanged: (pid, running) {
+          if (running) {
+            job.pids.add(pid);
+          } else {
+            job.pids.remove(pid);
+          }
+        },
+        progress: progress,
+      );
+    } on TimeoutException {
+      problem = '导出引擎响应超时，可以重试；已完成的副本不会重写。';
+    } on ProcessException {
+      problem = '导出引擎意外中断，可以重试。';
+    } on FileSystemException {
+      problem = '无法写入副本，请检查目标磁盘的空间和权限。';
+    }
+    progress();
+    if (batch.outputBytes > 0) {
+      try {
+        final file = File(_p('export-last.json'));
+        final temp = File('${file.path}.tmp');
+        await temp.writeAsString(
+          jsonEncode({
+            'at': DateTime.now().toIso8601String(),
+            'dir': exportDir,
+            'inBytes': exportInBytes,
+            'outBytes': exportOutBytes,
+            'total': batch.total,
+          }),
+          flush: true,
+        );
+        await temp.rename(file.path);
+      } on FileSystemException catch (error) {
+        debugPrint('无法记录导出批次：${error.message}');
+      }
+    }
+    if (job.shouldStop && batch.completed < batch.total) {
+      job.finish(JobState.paused, note: '已暂停。继续时只处理未成功的照片；退出后可另开新批次。');
+    } else if (problem != null || exportOutBytes == 0) {
+      job.finish(JobState.error, note: problem ?? '没有写出可用副本，请检查源文件后再试。');
+    } else {
+      job.finish(
+        JobState.done,
+        note:
+            '已写出 ${fmtBytes(exportOutBytes)}${exportFailed > 0 ? ' · $exportFailed 张失败' : ''}',
+      );
+    }
     notifyListeners();
   }
 
-  /// 把导出目录打成一个 zip，方便发给别人或传网盘。
   Future<String?> makeExportZip() async {
-    final dir = exportDir;
-    if (dir == null || !Directory(dir).existsSync()) return null;
-    final stamp = dir.split('/').last.replaceAll(' ', '_').replaceAll(':', '');
-    final zip = '${EnginePaths.home}/Desktop/菜鱼照片小助手备份_$stamp.zip';
+    if (!canArchiveExport) return null;
+    _exportArchiving = true;
+    notifyListeners();
     try {
-      final r = await Process.run('ditto', ['-c', '-k', '--norsrc', '--keepParent', dir, zip]);
-      if (r.exitCode != 0) return null;
-      exportZipPath = zip;
-      notifyListeners();
+      final zip = await _archiveOnDesktop(exportDir!, '菜鱼压缩副本');
+      if (zip != null) exportZipPath = zip;
       return zip;
-    } catch (_) {
-      return null;
+    } finally {
+      _exportArchiving = false;
+      notifyListeners();
     }
   }
 
@@ -1487,10 +1655,15 @@ class AppState extends ChangeNotifier {
       if (request != _clusterRequest) return;
       clusters = [
         for (final c in data['clusters'] as List)
-          if ((c['files'] as List).any((path) => byPath(path as String) != null))
-            FaceCluster(c['id'] as int, c['count'] as int,
-                (c['files'] as List).map((e) => e as String).toList(),
-                cover: c['cover'] as String?),
+          if ((c['files'] as List).any(
+            (path) => byPath(path as String) != null,
+          ))
+            FaceCluster(
+              c['id'] as int,
+              c['count'] as int,
+              (c['files'] as List).map((e) => e as String).toList(),
+              cover: c['cover'] as String?,
+            ),
       ];
     } catch (_) {
       if (request == _clusterRequest) clusters = [];
@@ -1512,7 +1685,13 @@ class AppState extends ChangeNotifier {
     Process process;
     try {
       process = await Process.start(EnginePaths.core, [
-        'face', '--root', root, '--db', EnginePaths.faceDb, '--out', _p('faces.json'),
+        'face',
+        '--root',
+        root,
+        '--db',
+        EnginePaths.faceDb,
+        '--out',
+        _p('faces.json'),
       ], environment: EnginePaths.childEnv());
     } catch (e) {
       job.finish(JobState.error, note: '人脸分析引擎启动失败：$e');
@@ -1523,35 +1702,46 @@ class AppState extends ChangeNotifier {
     var finished = false;
     var failure = '';
     var stopped = false;
-    process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-      if (line.startsWith('PROGRESS ')) {
-        final parts = line.split(' ');
-        job.update(done: int.tryParse(parts[1]) ?? job.done, total: int.tryParse(parts[2]) ?? job.total);
-      } else if (line.startsWith('CURRENT ')) {
-        job.setCurrent(line.substring(8));
-      } else if (line.startsWith('PARTIAL ')) {
-        final parts = line.split(' ');
-        job.addRecent('已找到 ${parts[1]} 位人物');
-        unawaited(_loadClusters().then((_) {
-          if (section == Section.people) notifyListeners();
-        }));
-      } else if (line.startsWith('STOPPED')) {
-        // 引擎收到暂停信号：这是中途停下，不是跑完
-        stopped = true;
-      } else if (line.startsWith('DONE ')) {
-        finished = true;
-      } else if (line.startsWith('ERROR ')) {
-        failure = line.substring(6);
-      }
-    });
+    process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+          if (line.startsWith('PROGRESS ')) {
+            final parts = line.split(' ');
+            job.update(
+              done: int.tryParse(parts[1]) ?? job.done,
+              total: int.tryParse(parts[2]) ?? job.total,
+            );
+          } else if (line.startsWith('CURRENT ')) {
+            job.setCurrent(line.substring(8));
+          } else if (line.startsWith('PARTIAL ')) {
+            final parts = line.split(' ');
+            job.addRecent('已找到 ${parts[1]} 位人物');
+            unawaited(
+              _loadClusters().then((_) {
+                if (section == Section.people) notifyListeners();
+              }),
+            );
+          } else if (line.startsWith('STOPPED')) {
+            // 引擎收到暂停信号：这是中途停下，不是跑完
+            stopped = true;
+          } else if (line.startsWith('DONE ')) {
+            finished = true;
+          } else if (line.startsWith('ERROR ')) {
+            failure = line.substring(6);
+          }
+        });
     // 引擎会输出大量警告，必须持续读走，否则管道满了引擎会被卡住；最后几行留作出错时的线索
     final errTail = <String>[];
-    process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((l) {
-      if (l.trim().isNotEmpty) {
-        errTail.add(l.trim());
-        if (errTail.length > 3) errTail.removeAt(0);
-      }
-    });
+    process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((l) {
+          if (l.trim().isNotEmpty) {
+            errTail.add(l.trim());
+            if (errTail.length > 3) errTail.removeAt(0);
+          }
+        });
     // 暂停：结束进程，已分析的照片都保存在索引里，下次继续
     Timer.periodic(const Duration(milliseconds: 300), (timer) {
       if (job.shouldStop && !finished) {
@@ -1573,169 +1763,86 @@ class AppState extends ChangeNotifier {
       job.finish(JobState.paused, note: '已暂停，下次从这里继续');
     } else if (finished) {
       await _loadClusters();
-      job.finish(JobState.done,
-          note: '${clusters.length} 位人物 · ${_fmtCount(clusters.fold<int>(0, (a, c) => a + c.count))} 张照片');
+      job.finish(
+        JobState.done,
+        note:
+            '${clusters.length} 位人物 · ${_fmtCount(clusters.fold<int>(0, (a, c) => a + c.count))} 张照片',
+      );
     } else {
       // 引擎自己挂了（比如依赖损坏）：明确告诉用户原因，不能显示成“已暂停”
       final reason = failure.isNotEmpty ? failure : errTail.join(' / ');
-      job.finish(JobState.error, note: '人脸分析出错了：${reason.isEmpty ? '引擎意外退出（$code）' : reason}');
+      job.finish(
+        JobState.error,
+        note: '人脸分析出错了：${reason.isEmpty ? '引擎意外退出（$code）' : reason}',
+      );
     }
     notifyListeners();
   }
 
   // ---------- 实验室：实况互转 ----------
 
-  bool motionRunning = false;
-  bool motionPaused = false;
-  bool _motionStopRequested = false;
-  List<MediaFile> _motionQueue = [];
-  String? _motionOutDir;
-  int _motionOk = 0;
-  int motionDone = 0;
-  int motionTotal = 0;
-  String motionNote = '';
-  List<MotionConvertResult> motionResults = [];
+  late final motion = MotionBatch(
+    createOutput: () =>
+        _createOutput('${EnginePaths.home}/Pictures/相册导出/实况转换', '实况'),
+    createArchive: (source) => _archiveOnDesktop(source, '菜鱼实况'),
+  );
+  bool _motionWasBusy = false;
 
-  /// 暂停：不用等这一批跑完，下一张之前就停。
-  void requestMotionStop() {
-    if (!motionRunning) return;
-    _motionStopRequested = true;
-    motionNote = '正在暂停…（当前这一张做完就停）';
+  void _onMotionChanged() {
+    if (_motionWasBusy == motion.busy) return;
+    _motionWasBusy = motion.busy;
     notifyListeners();
   }
 
-  /// 继续：把剩下的那几张接着拆，输出目录不变。
-  Future<void> resumeMotionSplit() async {
-    if (motionRunning || _motionQueue.isEmpty) return;
-    motionPaused = false;
-    _motionStopRequested = false;
-    motionRunning = true;
-    motionNote = '继续拆出静态图与视频…';
-    notifyListeners();
-    await _runMotionLoop();
+  static bool canSplitMotion(MediaFile file) =>
+      file.isMotion &&
+      file.motionPlatform != 'iOS' &&
+      const {'.jpg', '.jpeg'}.contains(file.suffix.toLowerCase());
+
+  Future<void> splitMotion({MediaFile? selected}) => motion.split(
+    (selected == null ? files : [selected])
+        .where(canSplitMotion)
+        .map((file) => file.fullPath),
+  );
+
+  static Future<String> _createOutput(String parent, String label) async {
+    await Directory(parent).create(recursive: true);
+    final stamp = DateTime.now()
+        .toIso8601String()
+        .substring(0, 19)
+        .replaceAll(':', '-');
+    return (await Directory(parent).createTemp('$label-$stamp-')).path;
   }
 
-  /// 每次跑都在导出目录下开一个新时间戳文件夹，不覆盖上一次的产物。
-  String get defaultMotionDir {
-    final n = DateTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${EnginePaths.home}/Pictures/相册导出/实况转换/'
-        '${n.year}${two(n.month)}${two(n.day)}_${two(n.hour)}${two(n.minute)}';
-  }
-
-  void _saveMotionLab() {
+  static Future<String?> _archiveOnDesktop(String source, String label) async {
+    Directory? staging;
     try {
-      final dir = motionResults.isEmpty ? null : motionResults.first.stillOut;
-      File(_p('motion_lab.json')).writeAsStringSync(jsonEncode({
-        'at': DateTime.now().toIso8601String(),
-        'note': motionNote,
-        'ok': motionResults.where((r) => r.ok).length,
-        'total': motionTotal,
-        'sample': dir,
-      }));
-    } catch (_) {}
-  }
-
-  /// 安卓 → 苹果：把动态照片拆成「静态图 + 视频」两个文件。
-  Future<void> runMotionSplit(List<MediaFile> items, {String? outDir, bool Function()? stopped}) async {
-    if (motionRunning) return;
-    final targets = items.where((f) => f.isMotion).toList();
-    final dir = outDir ?? defaultMotionDir;
-    _motionQueue = targets;
-    _motionOutDir = dir;
-    _motionOk = 0;
-    _motionStopRequested = false;
-    motionPaused = false;
-    motionRunning = true;
-    motionDone = 0;
-    motionTotal = targets.length;
-    motionResults = [];
-    motionNote = '正在拆出静态图与视频…';
-    notifyListeners();
-    await _runMotionLoop(stopped: stopped);
-  }
-
-  /// 拆解主循环：每张之前看一眼暂停标记，done 同时是「已处理到第几张」。
-  Future<void> _runMotionLoop({bool Function()? stopped}) async {
-    final dir = _motionOutDir ?? defaultMotionDir;
-    while (motionDone < _motionQueue.length) {
-      if (_motionStopRequested || (stopped?.call() ?? false)) {
-        motionRunning = false;
-        motionPaused = true;
-        motionNote = '已暂停：拆了 $motionDone / $motionTotal，剩下 ${motionTotal - motionDone} 张，点「继续」接着拆';
-        _saveMotionLab();
-        notifyListeners();
-        return;
+      final desktop = '${EnginePaths.home}/Desktop';
+      await Directory(desktop).create(recursive: true);
+      staging = await Directory(desktop).createTemp('.$label-');
+      final temporary = '${staging.path}/backup.zip';
+      final archive = await Process.run('/usr/bin/ditto', [
+        '-c',
+        '-k',
+        '--norsrc',
+        '--keepParent',
+        source,
+        temporary,
+      ]);
+      if (archive.exitCode != 0) return null;
+      final checked = await Process.run('/usr/bin/unzip', ['-tqq', temporary]);
+      if (checked.exitCode != 0) return null;
+      final name = staging.path.split('/').last.replaceFirst('.', '');
+      return (await File(temporary).rename('$desktop/$name.zip')).path;
+    } on Exception {
+      return null;
+    } finally {
+      try {
+        await staging?.delete(recursive: true);
+      } on FileSystemException catch (error) {
+        debugPrint('无法清理临时打包目录：${error.message}');
       }
-      final f = _motionQueue[motionDone];
-      final r = await MotionLab.androidToApple(f.fullPath, dir);
-      if (r.ok) _motionOk++;
-      motionResults.insert(0, r);
-      if (motionResults.length > 80) motionResults.removeLast();
-      motionDone++;
-      notifyListeners();
     }
-    motionRunning = false;
-    motionPaused = false;
-    motionNote = '完成：$_motionOk / $motionTotal 张拆开 · 输出 $dir';
-    _saveMotionLab();
-    notifyListeners();
-  }
-
-  /// 苹果 → 安卓：把目录里同名的 jpg + mov 重新粘成动态照片。
-  /// 找不到配对的会明确列出来，不静默跳过。
-  Future<void> runMotionRebuild({String? dir, String? outName}) async {
-    if (motionRunning) return;
-    _motionStopRequested = false;
-    motionPaused = false;
-    final src = Directory(dir ?? defaultMotionDir);
-    final out = '${src.path}/安卓动态照片';
-    motionRunning = true;
-    motionDone = 0;
-    motionTotal = 0;
-    motionResults = [];
-    motionNote = '正在合成动态照片…';
-    notifyListeners();
-    if (!src.existsSync()) {
-      motionRunning = false;
-      motionNote = '目录不存在：${src.path}';
-      notifyListeners();
-      return;
-    }
-    final files = src.listSync().whereType<File>().toList();
-    final movs = <String, String>{
-      for (final f in files)
-        if (f.path.toLowerCase().endsWith('.mov')) f.path.split('/').last.replaceAll(RegExp(r'\.mov$', caseSensitive: false), ''): f.path,
-    };
-    final jpgs = files.where((f) => RegExp(r'\.jpe?g$', caseSensitive: false).hasMatch(f.path)).toList();
-    motionTotal = jpgs.length;
-    var ok = 0;
-    for (final jpg in jpgs) {
-      if (_motionStopRequested) {
-        motionRunning = false;
-        motionNote = '已停止：合成 $motionDone / $motionTotal 张';
-        _saveMotionLab();
-        notifyListeners();
-        return;
-      }
-      final stem = jpg.path.split('/').last.replaceAll(RegExp(r'\.jpe?g$', caseSensitive: false), '');
-      final mov = movs[stem];
-      if (mov == null) {
-        motionResults.insert(0, MotionConvertResult(input: jpg.path, ok: false, message: '没有同名 .mov，跳过'));
-      } else {
-        final r = await MotionLab.appleToAndroid(jpg.path, mov, out);
-        if (r.ok) ok++;
-        motionResults.insert(0, r);
-      }
-      motionDone++;
-      if (motionResults.length > 80) motionResults.removeLast();
-      if (motionDone % 5 == 0) notifyListeners();
-    }
-    motionRunning = false;
-    motionPaused = false;
-    motionNote = '完成：$ok / ${motionTotal} 张合成 · 输出 $out';
-    _saveMotionLab();
-    notifyListeners();
   }
 
   // ---------- 网盘上传队列 ----------
@@ -1743,7 +1850,8 @@ class AppState extends ChangeNotifier {
   /// 待上传的包（应用负责打包 + 记账，真正传输由带网盘授权的助手动刀）。
   List<Map<String, dynamic>> cloudQueue = [];
 
-  static String get cloudQueuePath => '${EnginePaths.supportDir}/cloud_upload_queue.json';
+  static String get cloudQueuePath =>
+      '${EnginePaths.supportDir}/cloud_upload_queue.json';
 
   void _loadCloudQueue() {
     try {
@@ -1751,7 +1859,10 @@ class AppState extends ChangeNotifier {
       if (!f.existsSync()) return;
       final list = jsonDecode(f.readAsStringSync());
       if (list is List) {
-        cloudQueue = [for (final e in list) if (e is Map) Map<String, dynamic>.from(e)];
+        cloudQueue = [
+          for (final e in list)
+            if (e is Map) Map<String, dynamic>.from(e),
+        ];
       }
     } catch (_) {}
   }
@@ -1784,25 +1895,16 @@ class AppState extends ChangeNotifier {
   void markUploaded(String path, {String? remote}) {
     for (var i = 0; i < cloudQueue.length; i++) {
       if (cloudQueue[i]['path'] == path) {
-        cloudQueue[i] = {...cloudQueue[i], 'status': 'uploaded', 'remote': remote ?? '', 'doneAt': DateTime.now().toIso8601String()};
+        cloudQueue[i] = {
+          ...cloudQueue[i],
+          'status': 'uploaded',
+          'remote': remote ?? '',
+          'doneAt': DateTime.now().toIso8601String(),
+        };
       }
     }
     _saveCloudQueue();
     notifyListeners();
-  }
-
-  /// 打包任意目录成 zip（ditto，保留目录结构），返回包路径。
-  Future<String?> zipDir(String dir, {String? name}) async {
-    if (!Directory(dir).existsSync()) return null;
-    final stamp = DateTime.now().toIso8601String().substring(0, 16).replaceAll(RegExp(r'[-:T]'), '');
-    final zip = '${EnginePaths.home}/Desktop/${name ?? dir.split('/').last}_$stamp.zip';
-    try {
-      final r = await Process.run('ditto', ['-c', '-k', '--norsrc', '--keepParent', dir, zip]);
-      if (r.exitCode != 0) return null;
-      return zip;
-    } catch (_) {
-      return null;
-    }
   }
 
   // ---------- 占用分析 ----------
@@ -1812,24 +1914,26 @@ class AppState extends ChangeNotifier {
   static String get thumbDir => '${EnginePaths.supportDir}/thumbs';
   static Set<String> _thumbnailNames = {};
 
-  static Future<Set<String>> _loadThumbnailIndex(String path) => Isolate.run(() {
-    final names = <String>{};
-    try {
-      for (final entry in Directory(path).listSync(followLinks: false)) {
-        if (entry is File && entry.path.endsWith('.jpg')) {
-          names.add(entry.path.substring(entry.path.lastIndexOf('/') + 1));
+  static Future<Set<String>> _loadThumbnailIndex(String path) =>
+      Isolate.run(() {
+        final names = <String>{};
+        try {
+          for (final entry in Directory(path).listSync(followLinks: false)) {
+            if (entry is File && entry.path.endsWith('.jpg')) {
+              names.add(entry.path.substring(entry.path.lastIndexOf('/') + 1));
+            }
+          }
+        } on FileSystemException {
+          return names;
         }
-      }
-    } on FileSystemException {
-      return names;
-    }
-    return names;
-  });
+        return names;
+      });
 
   // ---------- 视频时长 ----------
 
   /// 抽帧时引擎会顺手回吐时长，存在一个小 JSON 里：网格右下角的 0:12 出自这里。
-  static String get videoMetaPath => '${EnginePaths.supportDir}/video_meta.json';
+  static String get videoMetaPath =>
+      '${EnginePaths.supportDir}/video_meta.json';
 
   /// key = 视频完整路径，value = 毫秒
   final Map<String, int> videoDurations = {};
@@ -1851,8 +1955,8 @@ class AppState extends ChangeNotifier {
   }
 
   /// 视频时长（毫秒），未知返回 null。
-  static int? durationOf(String fullPath) => _instance?.videoDurations[fullPath];
-
+  static int? durationOf(String fullPath) =>
+      _instance?.videoDurations[fullPath];
 
   /// 缓存文件名：FNV-1a 32 位 + 路径长度。Dart 的 String.hashCode 不保证跨版本
   /// 稳定，用它做磁盘缓存名会导致升级后整库缓存全部失效。
@@ -1865,7 +1969,8 @@ class AppState extends ChangeNotifier {
     return '${h.toRadixString(16).padLeft(8, '0')}_${fullPath.length}';
   }
 
-  static String thumbPathOf(String fullPath) => '$thumbDir/${thumbName(fullPath)}.jpg';
+  static String thumbPathOf(String fullPath) =>
+      '$thumbDir/${thumbName(fullPath)}.jpg';
 
   /// 某张照片的缓存缩略图路径（不存在就返回 null）
   static String? thumbOf(String fullPath) {
@@ -1873,19 +1978,23 @@ class AppState extends ChangeNotifier {
     return _thumbnailNames.contains(name) ? '$thumbDir/$name' : null;
   }
 
-  static bool thumbExists(String fullPath) => _thumbnailNames.contains('${thumbName(fullPath)}.jpg');
+  static bool thumbExists(String fullPath) =>
+      _thumbnailNames.contains('${thumbName(fullPath)}.jpg');
 
   _StorageStats? _storageStats;
   bool get storageReady => _storageStats?.root == root;
 
-  static Future<_StorageStats> _calculateStorage(List<MediaFile> library, String folder) =>
-      Isolate.run(() => _StorageStats(library, folder));
+  static Future<_StorageStats> _calculateStorage(
+    List<MediaFile> library,
+    String folder,
+  ) => Isolate.run(() => _StorageStats(library, folder));
 
   Future<void> prepareStorage() async {
     if (storageReady) return;
     final library = files;
     final result = await _calculateStorage(library, root);
-    if (identical(library, files) && result.root == root) _storageStats = result;
+    if (identical(library, files) && result.root == root)
+      _storageStats = result;
   }
 
   _StorageStats get _stats {
@@ -1899,7 +2008,8 @@ class AppState extends ChangeNotifier {
 
   /// 体积最大的 N 个文件
   List<MediaFile> biggestFiles([int n = 5]) {
-    if (n <= 5) return [for (final index in _stats.largest.take(n)) files[index]];
+    if (n <= 5)
+      return [for (final index in _stats.largest.take(n)) files[index]];
     final list = [...files]..sort((a, b) => b.size.compareTo(a.size));
     return list.take(n).toList();
   }
@@ -1960,10 +2070,13 @@ class AppState extends ChangeNotifier {
         return 0;
       }
     }
+
     Future<int> dirSize(String p) => Isolate.run(() {
       try {
         var total = 0;
-        for (final e in Directory(p).listSync(recursive: true, followLinks: false)) {
+        for (final e in Directory(
+          p,
+        ).listSync(recursive: true, followLinks: false)) {
           if (e is File) {
             try {
               total += e.lengthSync();
@@ -1977,26 +2090,58 @@ class AppState extends ChangeNotifier {
     });
     final dir = EnginePaths.supportDir;
     final items = [
-      StorageItem('照片索引', await size('$dir/scan-cache.json'), hint: '文件名、时间、尺寸等', key: 'index'),
+      StorageItem(
+        '照片索引',
+        await size('$dir/scan-cache.json'),
+        hint: '文件名、时间、尺寸等',
+        key: 'index',
+      ),
       StorageItem('相似度特征', await size('$dir/hashes.json'), key: 'hashes'),
-      StorageItem('图中文字',
-          await size('$dir/ocr.json') + await size('$dir/ocr.backup.json'), key: 'ocr'),
-      StorageItem('缩略图缓存', await dirSize(thumbDir), hint: '让浏览滚动更快，删了会自动重建', key: 'thumbs'),
-      StorageItem('人脸分析结果', await size('$dir/faces.json') + await size(EnginePaths.faceDb),
-          isCache: false,
-          hint: '只删人脸库，索引和缩略图保留',
-          key: 'faces'),
-      StorageItem('人脸封面', await dirSize('$dir/face_covers'),
-          isCache: false, hint: '删了会回落到照片原图', key: 'covers'),
-      StorageItem('其他', await size('$dir/jobs.json') + await size('$dir/people.json') + await size('$dir/settings.json')),
+      StorageItem(
+        '图中文字',
+        await size('$dir/ocr.json') + await size('$dir/ocr.backup.json'),
+        key: 'ocr',
+      ),
+      StorageItem(
+        '缩略图缓存',
+        await dirSize(thumbDir),
+        hint: '让浏览滚动更快，删了会自动重建',
+        key: 'thumbs',
+      ),
+      StorageItem(
+        '人脸分析结果',
+        await size('$dir/faces.json') + await size(EnginePaths.faceDb),
+        isCache: false,
+        hint: '只删人脸库，索引和缩略图保留',
+        key: 'faces',
+      ),
+      StorageItem(
+        '人脸封面',
+        await dirSize('$dir/face_covers'),
+        isCache: false,
+        hint: '删了会回落到照片原图',
+        key: 'covers',
+      ),
+      StorageItem(
+        '其他',
+        await size('$dir/jobs.json') +
+            await size('$dir/people.json') +
+            await size('$dir/settings.json'),
+      ),
       // 导出的压缩副本可能好几个 GB，放在照片库旁边，用户容易忘了它还占着盘
-      StorageItem('导出副本', await dirSize('${EnginePaths.home}/Pictures/相册导出'),
-          isCache: false, hint: '导出的压缩副本，删了不影响原图', key: 'export'),
+      StorageItem(
+        '导出副本',
+        await dirSize('${EnginePaths.home}/Pictures/相册导出'),
+        isCache: false,
+        hint: '导出的压缩副本，删了不影响原图',
+        key: 'export',
+      ),
     ];
     return items;
   }
 
-  bool get canClearCache => !jobs.jobs.values.any((j) => j.isRunning);
+  bool get canClearCache =>
+      !_exportArchiving && !motion.busy && !jobs.anyRunning;
 
   /// 只清某一项，保留其它数据和界面状态——不会退回首页。
   /// key: index / hashes / ocr / thumbs / faces
@@ -2058,7 +2203,10 @@ class AppState extends ChangeNotifier {
         break;
       case 'export':
         await delDir('${EnginePaths.home}/Pictures/相册导出');
-        exportDir = null;
+        if (complete) {
+          resetExportBatch();
+          motion.reset();
+        }
         break;
       case 'faces':
         _clusterRequest++;
@@ -2083,7 +2231,14 @@ class AppState extends ChangeNotifier {
   /// 返回是否成功；有任务在运行时不会执行。
   Future<bool> clearCache({bool includeFace = false}) async {
     if (!canClearCache) return false;
-    for (final name in ['scan-cache.json', 'hashes.json', 'ocr.json', 'faces.json', 'people.json', 'jobs.json']) {
+    for (final name in [
+      'scan-cache.json',
+      'hashes.json',
+      'ocr.json',
+      'faces.json',
+      'people.json',
+      'jobs.json',
+    ]) {
       try {
         final f = File(_p(name));
         if (await f.exists()) await f.delete();
@@ -2096,7 +2251,11 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
     if (includeFace) {
-      for (final name in [EnginePaths.faceDb, '${EnginePaths.faceDb}-wal', '${EnginePaths.faceDb}-shm']) {
+      for (final name in [
+        EnginePaths.faceDb,
+        '${EnginePaths.faceDb}-wal',
+        '${EnginePaths.faceDb}-shm',
+      ]) {
         try {
           final f = File(name);
           if (await f.exists()) await f.delete();
@@ -2153,11 +2312,17 @@ class AppState extends ChangeNotifier {
       'people.json',
       'jobs.json',
       'cloud_backup.json',
+      'export-last.json',
+      'motion_lab.json',
       'settings.json',
     ]) {
       await delFile('$dir/$name');
     }
-    for (final d in [thumbDir, '$dir/face_covers', '${EnginePaths.home}/Pictures/相册导出']) {
+    for (final d in [
+      thumbDir,
+      '$dir/face_covers',
+      '${EnginePaths.home}/Pictures/相册导出',
+    ]) {
       await delDir(d);
     }
     for (final suffix in ['', '-wal', '-shm']) {
@@ -2166,6 +2331,7 @@ class AppState extends ChangeNotifier {
 
     // 内存状态全部清掉
     _thumbnailNames.clear();
+    motion.reset();
     root = '';
     files = [];
     _cache.clear();
@@ -2178,7 +2344,7 @@ class AppState extends ChangeNotifier {
     indexCreatedAt = null;
     indexUpdatedAt = null;
     lastScanMessage = null;
-    exportDir = null;
+    resetExportBatch();
     cloudBackup = null;
 
     // 设置回默认（等于第一次装好）
@@ -2214,7 +2380,11 @@ class AppState extends ChangeNotifier {
   /// 只动「父进程已经是 1（被 launchd 过继）」的孤儿，不碰用户自己在终端里跑的引擎。
   Future<void> _killOrphanHelpers() async {
     if (!Platform.isMacOS && !Platform.isLinux) return;
-    for (final pattern in ['PhotoIndex/bin/ocr_helper', 'PhotoIndex/bin/hash_helper', 'PhotoIndex/export_faces.py']) {
+    for (final pattern in [
+      'PhotoIndex/bin/ocr_helper',
+      'PhotoIndex/bin/hash_helper',
+      'PhotoIndex/export_faces.py',
+    ]) {
       try {
         await Process.run('pkill', ['-f', pattern]);
       } catch (_) {}
@@ -2232,7 +2402,8 @@ class AppState extends ChangeNotifier {
         if (pid == null || ppid != 1) continue;
         // 只清我们自己的子命令，别误伤 bench / 用户手动跑的其它命令
         final sub = parts[3];
-        if (!const {'face', 'thumb', 'ocr', 'export', 'hash'}.contains(sub)) continue;
+        if (!const {'face', 'thumb', 'ocr', 'export', 'hash'}.contains(sub))
+          continue;
         try {
           Process.killPid(pid, ProcessSignal.sigkill);
         } catch (_) {}

@@ -1,6 +1,7 @@
 package com.photoindex.photo_index_app
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -8,16 +9,23 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.os.storage.StorageManager
 import android.provider.MediaStore
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : FlutterActivity() {
 
@@ -25,6 +33,7 @@ class MainActivity : FlutterActivity() {
     private val pool = Executors.newFixedThreadPool(6)
     private val main = Handler(Looper.getMainLooper())
     private var pendingPermission: MethodChannel.Result? = null
+    private val activeBackup = AtomicReference<BackupTransaction?>(null)
     private val faceEngine by lazy { FaceEngine(this) }
     // 人脸特征缓存：键 = id:lastModified，值 = 该图所有人脸的框+512 维向量。
     // Mac 版也是「算一次存起来」，重扫只做聚类，不然三千张要跑一小时。
@@ -51,7 +60,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val backupEvents = MethodChannel(messenger, "photoindex/backup")
+        MethodChannel(messenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "permissions" -> result.success(permissionState())
@@ -229,16 +240,49 @@ class MainActivity : FlutterActivity() {
                     "backupZip" -> {
                         val uris = call.argument<List<String>>("uris") ?: emptyList()
                         val names = call.argument<List<String>>("names") ?: emptyList()
+                        val sizes = call.argument<List<Number>>("sizes") ?: emptyList()
                         val zipName = call.argument<String>("zipName") ?: "backup.zip"
+                        if (uris.isEmpty() || names.size != uris.size || sizes.size != uris.size) {
+                            result.error("backup_empty", null, null)
+                            return@setMethodCallHandler
+                        }
+                        val transaction = BackupTransaction()
+                        if (!activeBackup.compareAndSet(null, transaction)) {
+                            result.error("backup_busy", null, null)
+                            return@setMethodCallHandler
+                        }
                         pool.execute {
+                            var lastProgress = -1000L
                             try {
-                                val out = backupZip(uris, names, zipName)
-                                main.post { result.success(out) }
-                            } catch (e: Exception) {
-                                main.post { result.error("backup_failed", e.message, null) }
+                                val out = backupZip(uris, names, sizes, zipName, transaction) { progress ->
+                                    val now = SystemClock.elapsedRealtime()
+                                    if (now - lastProgress >= 350 || progress.done == uris.size) {
+                                        lastProgress = now
+                                        main.post {
+                                            backupEvents.invokeMethod("progress", mapOf(
+                                                "done" to progress.done, "bytes" to progress.bytes
+                                            ))
+                                        }
+                                    }
+                                }
+                                main.post {
+                                    activeBackup.compareAndSet(transaction, null)
+                                    result.success(out)
+                                }
+                            } catch (error: Exception) {
+                                val problem = error as? BackupProblem
+                                val outOfSpace = generateSequence<Throwable>(error) { it.cause }.any {
+                                    it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT)
+                                }
+                                val code = problem?.code ?: if (outOfSpace) "backup_space" else "backup_write"
+                                main.post {
+                                    activeBackup.compareAndSet(transaction, null)
+                                    result.error(code, null, problem?.entry)
+                                }
                             }
                         }
                     }
+                    "cancelBackup" -> result.success(activeBackup.get()?.cancel() == true)
                     "tailBytes" -> {
                         val uriStr = call.argument<String>("uri")
                         val n = (call.argument<Number>("n"))?.toInt() ?: 65536
@@ -647,41 +691,69 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun backupZip(uris: List<String>, names: List<String>, zipName: String): Map<String, Any> {
-        val tmp = java.io.File(cacheDir, zipName)
-        var ok = 0
-        var failed = 0
-        val bos = java.io.BufferedOutputStream(tmp.outputStream())
-        java.util.zip.ZipOutputStream(bos, Charsets.UTF_8).use { zos ->
-            uris.forEachIndexed { i, u ->
-                val nm = names.getOrNull(i) ?: "file_$i"
-                try {
-                    contentResolver.openInputStream(Uri.parse(u))?.use { ins ->
-                        zos.putNextEntry(java.util.zip.ZipEntry(nm))
-                        ins.copyTo(zos)
-                        zos.closeEntry()
-                        ok++
-                    } ?: run { failed++ }
-                } catch (e: Exception) {
-                    failed++
-                }
-            }
-            val manifest = AndroidManifestStamp(ok, failed, System.currentTimeMillis())
-            zos.putNextEntry(java.util.zip.ZipEntry("备份说明.txt"))
-            zos.write(manifest.toByteArray(Charsets.UTF_8))
-            zos.closeEntry()
+    private fun backupZip(
+        uris: List<String>, names: List<String>, sizes: List<Number>, zipName: String,
+        transaction: BackupTransaction, progress: (BackupProgress) -> Unit,
+    ): Map<String, Any> {
+        if (Build.VERSION.SDK_INT < 29) throw BackupProblem("backup_unsupported")
+        val storage = getSystemService(StorageManager::class.java)
+        val allocatable = runCatching {
+            val uuid = storage.getUuidForPath(Environment.getExternalStorageDirectory())
+            storage.getAllocatableBytes(uuid)
+        }.getOrNull()
+        if (allocatable != null && sizes.sumOf { it.toLong().coerceAtLeast(0L) } >= allocatable) {
+            throw BackupProblem("backup_space")
         }
-        val bytes = tmp.readBytes()
-        tmp.delete()
-        val path = saveToDownloads(zipName, "application/zip", bytes, "相册小帮手/备份")
-        return mapOf("path" to path, "bytes" to bytes.size, "count" to ok, "failed" to failed)
+        if (transaction.isCancelled()) throw BackupProblem("backup_cancelled")
+        val resolver = contentResolver
+        val name = BackupNames().add(zipName)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/相册小帮手/备份")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            ?: throw BackupProblem("backup_write")
+        return transaction.run(
+            write = {
+                val sources = uris.indices.map { index ->
+                    BackupSource(names[index], sizes[index].toLong()) {
+                        val source = Uri.parse(uris[index])
+                        if (source.scheme != "content" || source.authority != MediaStore.AUTHORITY) {
+                            throw BackupProblem("backup_source")
+                        }
+                        openBackupSource(source)
+                    }
+                }
+                val output = resolver.openOutputStream(uri, "w") ?: throw BackupProblem("backup_write")
+                val written = BackupArchive.write(output, sources, transaction::isCancelled, progress)
+                val bytes = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+                if (bytes != written) throw BackupProblem("backup_write")
+                val actualName = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: name
+                mapOf("path" to uri.toString(), "name" to actualName, "bytes" to bytes, "count" to uris.size)
+            },
+            publish = {
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null) == 1
+            },
+            discard = { resolver.delete(uri, null, null) },
+        )
     }
 
-    private fun AndroidManifestStamp(ok: Int, failed: Int, ts: Long): String {
-        val df = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA)
-        return "菜鱼照片小助手 · 本地备份\n生成时间：" + df.format(java.util.Date(ts)) +
-            "\n文件数：" + ok + (if (failed > 0) "（失败 " + failed + " 个）" else "") +
-            "\n\n这是原始文件的逐字节副本，未压缩、未修改，抖音/网盘/移动硬盘都能直接用。"
+    private fun openBackupSource(uri: Uri): InputStream? {
+        if (Build.VERSION.SDK_INT < 31) return contentResolver.openInputStream(uri)
+        val options = Bundle().apply { putBoolean(MediaStore.EXTRA_ACCEPT_ORIGINAL_MEDIA_FORMAT, true) }
+        return contentResolver.openTypedAssetFileDescriptor(uri, "*/*", options)?.let { asset ->
+            try {
+                asset.createInputStream()
+            } catch (error: Exception) {
+                runCatching { asset.close() }
+                throw error
+            }
+        }
     }
 
     private fun readTail(uri: Uri, n: Int): ByteArray? {

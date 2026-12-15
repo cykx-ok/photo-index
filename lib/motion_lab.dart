@@ -1,16 +1,8 @@
-/// 实况照片实验室：安卓动态照片 ↔ 苹果 Live Photo 的字节级互转。
-///
-/// 两边的"实况"其实是两种完全不同的封装：
-///  - 安卓（Google Motion Photo / 小米 / OPPO / 三星）：一张 JPEG，**文件末尾追加**
-///    一段完整的 MP4，靠 XMP 里的 `GCamera:MicroVideoOffset` 或
-///    `Item:Semantic="MotionPhoto"` 告诉播放器"从第几个字节开始是视频"。
-///  - 苹果（Live Photo）：**两个文件**，`IMG_xxxx.HEIC` + `IMG_xxxx.MOV`，靠两边都
-///    带同一个 `ContentIdentifier` 配成一对。
-///
-/// 所以互转就是"拆开"和"粘起来"，加上把配对信息写到对面能认的位置。
+/// 实况照片实验室：JPEG 动态照片与 JPEG + MOV/MP4 文件对之间的无转码拆装。
 library;
 
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -41,41 +33,213 @@ class MotionConvertResult {
 /// 实况转换的方向。
 enum MotionDirection { androidToApple, appleToAndroid }
 
+typedef _Jpeg = ({int end, int insertAt, List<(int, int)> xmp});
+typedef _Box = ({String type, int data, int end});
+
 class MotionLab {
-  // ---------------------------------------------------------------- 基础工具
-
-  static int _find(Uint8List d, List<int> pat, [int from = 0]) {
-    if (pat.isEmpty) return -1;
-    final last = d.length - pat.length;
-    outer:
-    for (var i = from < 0 ? 0 : from; i <= last; i++) {
-      for (var j = 0; j < pat.length; j++) {
-        if (d[i + j] != pat[j]) continue outer;
-      }
-      return i;
+  static _Jpeg _readJpeg(Uint8List bytes) {
+    if (bytes.length < 4 || bytes[0] != 0xff || bytes[1] != 0xd8) {
+      throw const FormatException('不是 JPEG 静态图');
     }
-    return -1;
-  }
-
-  /// 找出追加在 JPEG 末尾的 MP4：返回 (起点, 长度)。
-  ///
-  /// 判据不用 XMP（各家写法太乱），直接找最后一个看起来像 MP4 的 `ftyp`：
-  /// 它前面 4 个字节是 box 大小，后面 4 个字节是 `isom/mp42/qt  ` 之类品牌，
-  /// 而且从那里到文件末尾能整段读成一个视频。
-  static (int, int)? findAppendedVideo(Uint8List bytes) {
-    for (var i = bytes.length - 4; i >= 8; i--) {
-      if (bytes[i] != 0x66 || bytes[i + 1] != 0x74 || bytes[i + 2] != 0x79 || bytes[i + 3] != 0x70) {
+    final xmp = <(int, int)>[];
+    var cursor = 2;
+    var insertAt = 2;
+    var inScan = false;
+    var hasFrame = false;
+    var hasScan = false;
+    var hasScanData = false;
+    while (cursor < bytes.length) {
+      if (inScan && bytes[cursor] != 0xff) {
+        hasScanData = true;
+        cursor++;
         continue;
       }
-      final start = i - 4;
-      final size = (bytes[start] << 24) | (bytes[start + 1] << 16) | (bytes[start + 2] << 8) | bytes[start + 3];
-      final len = bytes.length - start;
-      if (size == len || size == 1 || size > 0) {
-        // JPEG 至少要有 SOI，视频长度也得像点样子
-        if (start > 2 && len > 1024) return (start, len);
+      final start = cursor;
+      if (bytes[cursor] != 0xff) break;
+      while (cursor < bytes.length && bytes[cursor] == 0xff) {
+        cursor++;
+      }
+      if (cursor == bytes.length) break;
+      final marker = bytes[cursor++];
+      if (inScan && (marker == 0x00 || marker >= 0xd0 && marker <= 0xd7)) {
+        hasScanData |= marker == 0x00;
+        continue;
+      }
+      if (inScan && !hasScanData) break;
+      inScan = false;
+      if (marker == 0xd9 && hasScan) {
+        return (end: cursor, insertAt: insertAt, xmp: xmp);
+      }
+      if (marker < 0xc0 || marker >= 0xd0 && marker <= 0xd9) break;
+      if (cursor + 2 > bytes.length) break;
+      final length = bytes[cursor] << 8 | bytes[cursor + 1];
+      final end = cursor + length;
+      if (length < 2 || end > bytes.length) break;
+      if (marker >= 0xe0 && marker <= 0xef && start == insertAt) {
+        insertAt = end;
+      }
+      if (marker == 0xe1 &&
+          _matches(bytes, cursor + 2, _xmpPreamble, end)) {
+        xmp.add((start, end));
+      }
+      if (marker >= 0xc0 && marker <= 0xcf &&
+          marker != 0xc4 && marker != 0xc8 && marker != 0xcc) {
+        if (length < 8 || bytes[cursor + 7] == 0 ||
+            length != 8 + 3 * bytes[cursor + 7]) {
+          break;
+        }
+        hasFrame = true;
+      }
+      if (marker == 0xda) {
+        if (!hasFrame || length < 6 || bytes[cursor + 2] == 0 ||
+            length != 6 + 2 * bytes[cursor + 2]) {
+          break;
+        }
+        hasScan = true;
+        hasScanData = false;
+        inScan = true;
+      }
+      cursor = end;
+    }
+    throw const FormatException('JPEG 结构不完整或损坏');
+  }
+
+  static bool _matches(Uint8List bytes, int start, List<int> pattern, int end) {
+    if (start + pattern.length > end) return false;
+    for (var offset = 0; offset < pattern.length; offset++) {
+      if (bytes[start + offset] != pattern[offset]) return false;
+    }
+    return true;
+  }
+
+  static String _xmpText(Uint8List jpeg, (int, int) span) {
+    var payload = span.$1 + 1;
+    while (jpeg[payload] == 0xff) {
+      payload++;
+    }
+    return utf8.decode(
+      Uint8List.sublistView(jpeg, payload + 3 + _xmpPreamble.length, span.$2),
+      allowMalformed: true,
+    );
+  }
+
+  static Iterable<_Box> _boxes(ByteData data, int start, int end) sync* {
+    while (start < end) {
+      final remaining = end - start;
+      if (remaining < 8) throw const FormatException('视频 box 头被截断');
+      final type = String.fromCharCodes([
+        for (var offset = 4; offset < 8; offset++) data.getUint8(start + offset),
+      ]);
+      var size = data.getUint32(start);
+      var header = 8;
+      if (size == 1) {
+        if (remaining < 16) throw const FormatException('视频扩展 box 头被截断');
+        size = data.getUint64(start + 8);
+        header = 16;
+      } else if (size == 0) {
+        size = remaining;
+      }
+      if (type == 'uuid') header += 16;
+      if (size < header || size > remaining) {
+        throw const FormatException('视频 box 长度无效');
+      }
+      yield (type: type, data: start + header, end: start + size);
+      start += size;
+    }
+  }
+
+  static bool _hasVideoTrack(ByteData data, _Box movie) {
+    var hasVideo = false;
+    for (final track in _boxes(data, movie.data, movie.end)) {
+      if (track.type != 'trak') continue;
+      for (final media in _boxes(data, track.data, track.end)) {
+        if (media.type != 'mdia') continue;
+        for (final box in _boxes(data, media.data, media.end)) {
+          if (box.type == 'hdlr' && box.end - box.data >= 24 &&
+              data.getUint32(box.data + 8) == 0x76696465) {
+            hasVideo = true;
+          }
+        }
+      }
+    }
+    return hasVideo;
+  }
+
+  static String _videoMime(Uint8List bytes, int start, int end) {
+    final data = ByteData.sublistView(bytes);
+    var first = true;
+    var hasType = false;
+    var hasMovie = false;
+    var hasData = false;
+    var quicktime = true;
+    for (final box in _boxes(data, start, end)) {
+      if (first && !const {'ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'}.contains(box.type)) {
+        throw const FormatException('不是 MP4 或 MOV 视频');
+      }
+      first = false;
+      final length = box.end - box.data;
+      switch (box.type) {
+        case 'ftyp':
+          if (hasType || length < 8 || length % 4 != 0) {
+            throw const FormatException('视频 ftyp 无效或重复');
+          }
+          hasType = true;
+          quicktime = data.getUint32(box.data) == 0x71742020;
+        case 'moov':
+          if (hasMovie || !_hasVideoTrack(data, box)) {
+            throw const FormatException('视频没有有效的视频轨道，或存在多个 moov');
+          }
+          hasMovie = true;
+        case 'mdat':
+          hasData |= length > 0;
+      }
+    }
+    if (!hasMovie || !hasData) {
+      throw const FormatException('视频缺少轨道或媒体数据');
+    }
+    return quicktime ? 'video/quicktime' : 'video/mp4';
+  }
+
+  static (int, int)? _appendedVideo(Uint8List bytes, _Jpeg jpeg) {
+    final start = jpeg.end;
+    if (start == bytes.length) return null;
+
+    final candidates = <int>{start};
+    var firstData = start;
+    while (firstData < bytes.length && bytes[firstData] == 0) {
+      firstData++;
+    }
+    for (var offset = max(start, firstData - 3); offset <= firstData; offset++) {
+      candidates.add(offset);
+    }
+    for (final packet in jpeg.xmp) {
+      final text = _xmpText(bytes, packet);
+      if (!_motionXmp(text)) continue;
+      for (final match in _motionLength.allMatches(text)) {
+        final length = int.tryParse(match[1]!);
+        if (length != null && length > 0 && length <= bytes.length - start) {
+          candidates.add(bytes.length - length);
+        }
+      }
+    }
+    for (final candidate in candidates) {
+      try {
+        _videoMime(bytes, candidate, bytes.length);
+        return (candidate, bytes.length - candidate);
+      } on FormatException {
+        continue;
       }
     }
     return null;
+  }
+
+  /// 找出追加在完整 JPEG 后的 MOV/MP4：返回 (起点, 长度)。
+  static (int, int)? findAppendedVideo(Uint8List bytes) {
+    try {
+      return _appendedVideo(bytes, _readJpeg(bytes));
+    } on FormatException {
+      return null;
+    }
   }
 
   /// 生成 32 位十六进制标识符（苹果用 ContentIdentifier 配对，格式上是大写 hex 的 UUID）。
@@ -91,47 +255,56 @@ class MotionLab {
     return sb.toString().toUpperCase();
   }
 
-  // ---------------------------------------------------------------- JPEG 打补丁
+  static final _xmpPreamble = ascii.encode('http://ns.adobe.com/xap/1.0/\x00');
+  static final _motionLength = RegExp(
+    r'''\b(?:MicroVideoOffset|Length)\s*=\s*["'](\d+)["']''',
+  );
+  static final _motionTag = RegExp(r'\b(?:MicroVideo\w*|MotionPhoto\w*|ContentIdentifier)\b');
+  static bool _motionXmp(String text) => _motionTag.hasMatch(text) &&
+      (text.contains('http://ns.google.com/photos/1.0/camera/') ||
+          text.contains('http://ns.google.com/photos/1.0/container/') ||
+          text.contains('http://ns.apple.com/faceinfo/1.0/'));
 
-  static const List<int> _app1XmpHead = [
-    0xFF, 0xE1, 0x00, 0x00, // 长度占位
-    0x68, 0x74, 0x74, 0x70, 0x3A, 0x2F, 0x2F, 0x6E, 0x73, 0x2E, 0x61, 0x64,
-    0x6F, 0x62, 0x65, 0x2E, 0x63, 0x6F, 0x6D, 0x2F, 0x78, 0x61, 0x70, 0x2F,
-    0x31, 0x2E, 0x30, 0x2F, 0x00, // "http://ns.adobe.com/xap/1.0/\0"
-  ];
-
-  /// 把一段 XMP 作为新的 APP1 段插到 SOI 之后（前面若有 APP0/JFIF 就插在它后面）。
-  ///
-  /// 不动原有 EXIF，也不改像素，只是"贴一张便签"。
+  /// 插入 UTF-8 XMP APP1，保留原图像数据与原有段。
   static Uint8List insertXmp(Uint8List jpeg, String xmpBody) {
-    final payload = Latin1Encoder().convert(xmpBody);
-    final segLen = payload.length + _app1XmpHead.length - 2;
+    final parsed = _readJpeg(jpeg);
+    return _patchXmp(jpeg, parsed, xmpBody, jpeg.length, replaceMotion: false);
+  }
+
+  static Uint8List _patchXmp(
+    Uint8List jpeg, _Jpeg parsed, String body, int end, {bool replaceMotion = true}
+  ) {
+    final payload = utf8.encode(body);
+    final segLen = payload.length + _xmpPreamble.length + 2;
     if (segLen > 0xFFFF) {
-      throw StateError('XMP 太长（$segLen 字节），放不进一个 APP1 段');
+      throw const FormatException('XMP 太长，放不进一个 APP1 段');
     }
-    var insertAt = 2; // SOI 之后
-    // 跳过 JFIF/Exif 等紧挨着的 APPn，避免把 APP0 拆到 XMP 后面（有些解码器会挑刺）
-    while (insertAt + 4 <= jpeg.length && jpeg[insertAt] == 0xFF) {
-      final m = jpeg[insertAt + 1];
-      if (m < 0xE0 || m > 0xEF) break;
-      final len = (jpeg[insertAt + 2] << 8) | jpeg[insertAt + 3];
-      if (len < 2) break;
-      insertAt += 2 + len;
+    final out = BytesBuilder(copy: false);
+    var cursor = 0;
+    for (final packet in parsed.xmp) {
+      if (packet.$1 >= parsed.insertAt) break;
+      if (!replaceMotion || !_motionXmp(_xmpText(jpeg, packet))) continue;
+      out.add(Uint8List.sublistView(jpeg, cursor, packet.$1));
+      cursor = packet.$2;
     }
-    final head = Uint8List.fromList([
-      ..._app1XmpHead.sublist(0, 2),
-      (segLen >> 8) & 0xFF, segLen & 0xFF,
-      ..._app1XmpHead.sublist(4),
-    ]);
-    final out = BytesBuilder(copy: false)
-      ..add(jpeg.sublist(0, insertAt))
-      ..add(head)
-      ..add(payload)
-      ..add(jpeg.sublist(insertAt));
+    out
+      ..add(Uint8List.sublistView(jpeg, cursor, parsed.insertAt))
+      ..add([0xff, 0xe1, segLen >> 8, segLen & 0xff, ..._xmpPreamble])
+      ..add(payload);
+    cursor = parsed.insertAt;
+    for (final packet in parsed.xmp) {
+      if (packet.$1 < parsed.insertAt || !replaceMotion ||
+          !_motionXmp(_xmpText(jpeg, packet))) {
+        continue;
+      }
+      out.add(Uint8List.sublistView(jpeg, cursor, packet.$1));
+      cursor = packet.$2;
+    }
+    out.add(Uint8List.sublistView(jpeg, cursor, end));
     return out.takeBytes();
   }
 
-  /// 苹果方向要写进去的 XMP：只需一个配对标识符。
+  /// 写入实验室标识符；不等同于苹果相册的原生配对元数据。
   static String appleXmp(String identifier, {int? stillW, int? stillH}) {
     return '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
         '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
@@ -139,7 +312,7 @@ class MotionLab {
         '<rdf:Description rdf:about=""'
         ' xmlns:apple-fi="http://ns.apple.com/faceinfo/1.0/"'
         ' xmlns:GCamera="http://ns.google.com/photos/1.0/camera/">'
-        '<apple-fi:ContentIdentifier>$identifier</apple-fi:ContentIdentifier>'
+        '<apple-fi:ContentIdentifier>${const HtmlEscape(HtmlEscapeMode.element).convert(identifier)}</apple-fi:ContentIdentifier>'
         '</rdf:Description></rdf:RDF></x:xmpmeta>'
         '<?xpacket end="w"?>';
   }
@@ -153,7 +326,12 @@ class MotionLab {
     required int videoLength,
     required int presentationUs,
   }) {
-    final paddingZero = ''.padRight(0);
+    return _androidXmp(microVideoOffset, videoLength, presentationUs, 'video/mp4');
+  }
+
+  static String _androidXmp(
+    int microVideoOffset, int videoLength, int presentationUs, String videoMime,
+  ) {
     return '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
         '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
@@ -164,138 +342,232 @@ class MotionLab {
         ' GCamera:MicroVideo="1"'
         ' GCamera:MicroVideoVersion="1"'
         ' GCamera:MicroVideoOffset="$microVideoOffset"'
-        ' GCamera:MicroVideoPresentationTimestampUs="$presentationUs">'
-        '$paddingZero'
+        ' GCamera:MicroVideoPresentationTimestampUs="$presentationUs"'
+        ' GCamera:MotionPhoto="1"'
+        ' GCamera:MotionPhotoVersion="1"'
+        ' GCamera:MotionPhotoPresentationTimestampUs="$presentationUs">'
         '<Container:Directory><rdf:Seq>'
         '<rdf:li rdf:parseType="Resource">'
-        '<Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto"'
-        ' Item:Length="$videoLength" Item:Padding="0"/>'
+        '<Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Padding="0"/>'
+        '</rdf:li><rdf:li rdf:parseType="Resource">'
+        '<Container:Item Item:Mime="$videoMime" Item:Semantic="MotionPhoto"'
+        ' Item:Length="$videoLength"/>'
         '</rdf:li></rdf:Seq></Container:Directory>'
         '</rdf:Description></rdf:RDF></x:xmpmeta>'
         '<?xpacket end="w"?>';
   }
 
-  // ---------------------------------------------------------------- 两个方向
-
-  /// 安卓 → 苹果：拆出静态图和视频，静态图写上 ContentIdentifier，
-  /// 输出 `<名字>.jpg` + `<名字>.mov`（同名配对）。
+  /// 拆出 JPEG 和独立视频；视频逐字节保留，不保证可作为原生 Live Photo 导入。
   static Future<MotionConvertResult> androidToApple(String path, String outDir) async {
-    final f = File(path);
-    final bytes = await f.readAsBytes();
-    final span = findAppendedVideo(bytes);
-    if (span == null) {
+    var inputBytes = 0;
+    try {
+      final bytes = await File(path).readAsBytes();
+      inputBytes = bytes.length;
+      final jpeg = _readJpeg(bytes);
+      final span = _appendedVideo(bytes, jpeg);
+      if (span == null) {
+        throw const FormatException('没找到完整的追加视频，可能不是动态照片或文件已损坏');
+      }
+      final identifier = newIdentifier();
+      final patched = _patchXmp(bytes, jpeg, appleXmp(identifier), jpeg.end);
+      final video = Uint8List.sublistView(bytes, span.$1, span.$1 + span.$2);
+      final (stillOut, videoOut) = await _publish(outDir, _stem(path), patched, video: video);
       return MotionConvertResult(
         input: path,
-        ok: false,
-        message: '没找到追加的视频段（可能不是动态照片，或者视频被剥离过）',
-        inputBytes: bytes.length,
+        ok: true,
+        message: '已无损拆出静态图和视频（同名保存，未写入原生 Live Photo 配对元数据）',
+        stillOut: stillOut,
+        videoOut: videoOut,
+        inputBytes: inputBytes,
+        outputBytes: patched.length + video.length,
       );
+    } on FormatException catch (error) {
+      return _failure(path, error.message, inputBytes);
+    } on FileSystemException catch (error) {
+      return _failure(path, _ioMessage(error), inputBytes);
     }
-    final (start, len) = span;
-    final stem = _stem(path);
-    final identifier = newIdentifier();
-    var still = bytes.sublist(0, start);
-    // 末尾留一个完整的 EOI，不然某些查看器会当成截断文件
-    if (still.length >= 2 && !(still[still.length - 2] == 0xFF && still[still.length - 1] == 0xD9)) {
-      still = Uint8List.fromList([...still, 0xFF, 0xD9]);
-    }
-    final patched = insertXmp(still, appleXmp(identifier));
-    await Directory(outDir).create(recursive: true);
-    final stillPath = '$outDir/$stem.jpg';
-    final videoPath = '$outDir/$stem.mov';
-    await File(stillPath).writeAsBytes(patched, flush: true);
-    await File(videoPath).writeAsBytes(bytes.sublist(start), flush: true);
-    return MotionConvertResult(
-      input: path,
-      ok: true,
-      message: '已拆出静态图 + 视频，标识符 $identifier',
-      stillOut: stillPath,
-      videoOut: videoPath,
-      inputBytes: bytes.length,
-      outputBytes: patched.length + len,
-    );
   }
 
-  /// 苹果 → 安卓：静态图 + 视频粘成一个动态照片（JPEG 末尾追加 MP4）。
-  ///
-  /// 静态图必须是 JPEG。HEIC 得先转码（界面上会提示，走引擎导出即可）。
+  /// 无转码合成 JPEG 动态照片；HEIC 须先转成 JPEG。
   static Future<MotionConvertResult> appleToAndroid(
     String stillPath,
     String videoPath,
     String outDir, {
     int presentationUs = 0,
   }) async {
-    final stillFile = File(stillPath);
-    final videoFile = File(videoPath);
-    if (!stillFile.existsSync() || !videoFile.existsSync()) {
-      return MotionConvertResult(input: stillPath, ok: false, message: '静态图或视频文件不存在');
-    }
-    final stillBytes = await stillFile.readAsBytes();
-    final videoBytes = await videoFile.readAsBytes();
-    final ext = stillPath.toLowerCase().split('.').last;
-    if (ext != 'jpg' && ext != 'jpeg') {
+    var inputBytes = 0;
+    try {
+      if (presentationUs < -1) {
+        throw const FormatException('静态图时间戳必须为 -1 或非负微秒');
+      }
+      final still = await File(stillPath).readAsBytes();
+      inputBytes = still.length;
+      final jpeg = _readJpeg(still);
+      if (jpeg.end != still.length && _appendedVideo(still, jpeg) == null) {
+        throw const FormatException('JPEG 尾部有未识别或损坏的数据，未合成');
+      }
+      final video = await File(videoPath).readAsBytes();
+      inputBytes += video.length;
+      final mime = _videoMime(video, 0, video.length);
+      final patched = _patchXmp(
+        still,
+        jpeg,
+        _androidXmp(video.length, video.length, presentationUs, mime),
+        jpeg.end,
+      );
+      final (stillOut, _) = await _publish(outDir, _stem(stillPath), patched, appended: video);
       return MotionConvertResult(
         input: stillPath,
-        ok: false,
-        message: '静态图是 .$ext，动态照片只能把视频挂在 JPEG 后面，先转成 JPEG',
+        ok: true,
+        message: '已合成动态照片（视频 ${_kb(video.length)}，偏移 ${video.length}）',
+        stillOut: stillOut,
+        inputBytes: inputBytes,
+        outputBytes: patched.length + video.length,
       );
+    } on FormatException catch (error) {
+      return _failure(stillPath, error.message, inputBytes);
+    } on FileSystemException catch (error) {
+      return _failure(stillPath, _ioMessage(error), inputBytes);
     }
-    // 已经在末尾挂了视频的，先切干净，避免叠两段
-    var base = stillBytes;
-    final existing = findAppendedVideo(base);
-    if (existing != null) base = base.sublist(0, existing.$1);
-
-    final stem = _stem(stillPath);
-    // XMP 本身也会让文件长大，而 MicroVideoOffset 是从"最终文件末尾"往回数的，
-    // 所以先把 XMP 塞进去、量出它在文件里的位置，再算偏移，最后才追加视频。
-    // 视频贴在文件末尾，所以"从末尾往回数的偏移"就等于视频长度，一次算准即可。
-    // （不能先写一遍占位 XMP 再改数字：位数一变，XMP 长度也跟着变，偏移就错位了。）
-    final microVideoOffset = videoBytes.length;
-    final patched = insertXmp(
-      base,
-      androidXmp(
-        microVideoOffset: microVideoOffset,
-        videoLength: videoBytes.length,
-        presentationUs: presentationUs,
-      ),
-    );
-    final composed = Uint8List.fromList([...patched, ...videoBytes]);
-    await Directory(outDir).create(recursive: true);
-    final outPath = '$outDir/$stem.jpg';
-    await File(outPath).writeAsBytes(composed, flush: true);
-    return MotionConvertResult(
-      input: stillPath,
-      ok: true,
-      message: '已合成动态照片（视频 ${_kb(videoBytes.length)}，偏移 $microVideoOffset）',
-      stillOut: outPath,
-      videoOut: null,
-      inputBytes: stillBytes.length + videoBytes.length,
-      outputBytes: composed.length,
-    );
   }
 
-  /// 自检：这个文件按我们自己的识别规则算不算动态照片，视频能不能整段取出来。
+  static MotionConvertResult _failure(String path, String reason, int inputBytes) =>
+      MotionConvertResult(input: path, ok: false, message: reason, inputBytes: inputBytes);
+
+  static String _ioMessage(FileSystemException error) => switch (error.osError?.errorCode) {
+    2 => '找不到输入文件或输出目录',
+    1 || 13 || 30 => '无法访问文件或写入目录，请检查权限',
+    28 => '输出磁盘空间不足',
+    _ => '无法读取或保存文件：${error.osError?.message ?? error.message}',
+  };
+
+  static Future<void> _stage(File file, Uint8List bytes, Uint8List? appended) async {
+    final output = await file.open(mode: FileMode.write);
+    try {
+      await output.writeFrom(bytes);
+      if (appended != null) await output.writeFrom(appended);
+      await output.flush();
+    } finally {
+      await output.close();
+    }
+  }
+
+  static Future<(String, String?)> _publish(
+    String outDir, String stem, Uint8List still, {Uint8List? appended, Uint8List? video}
+  ) async {
+    final directory = Directory(outDir).absolute;
+    await directory.create(recursive: true);
+    final temporary = await directory.createTemp('.motion-');
+    try {
+      final stagedStill = File('${temporary.path}/still');
+      final stagedVideo = File('${temporary.path}/video');
+      await _stage(stagedStill, still, appended);
+      if (video != null) await _stage(stagedVideo, video, null);
+      for (var suffix = 1; ; suffix++) {
+        final base = '${directory.path}/$stem${suffix == 1 ? '' : ' ($suffix)'}';
+        final stillPath = '$base.jpg';
+        final videoPath = '$base.mov';
+        if (await _occupied(stillPath) || await _occupied(videoPath)) continue;
+        var publishedVideo = false;
+        var complete = false;
+        try {
+          if (video != null) {
+            if (!_publishFile(stagedVideo.path, videoPath)) continue;
+            publishedVideo = true;
+          }
+          complete = _publishFile(stagedStill.path, stillPath);
+          if (complete) return (stillPath, video != null ? videoPath : null);
+        } finally {
+          if (publishedVideo && !complete) {
+            await File(videoPath).rename(stagedVideo.path);
+          }
+        }
+      }
+    } finally {
+      try {
+        await temporary.delete(recursive: true);
+      } on FileSystemException {
+        // A failed cleanup must not invalidate a completed export.
+      }
+    }
+  }
+
+  static Future<bool> _occupied(String path) async =>
+      await FileSystemEntity.type(path, followLinks: false) != FileSystemEntityType.notFound;
+
+  static final _libc = DynamicLibrary.process();
+  static final _malloc = _libc.lookupFunction<Pointer<Uint8> Function(IntPtr), Pointer<Uint8> Function(int)>('malloc');
+  static final _free = _libc.lookupFunction<Void Function(Pointer<Uint8>), void Function(Pointer<Uint8>)>('free');
+  static final _renameExclusive = _libc.lookupFunction<
+      Int Function(Pointer<Uint8>, Pointer<Uint8>, UnsignedInt),
+      int Function(Pointer<Uint8>, Pointer<Uint8>, int)>('renamex_np');
+  static final _errno = _libc.lookupFunction<Pointer<Int> Function(), Pointer<Int> Function()>('__error');
+
+  static bool _publishFile(String source, String destination) {
+    if (!Platform.isMacOS) {
+      throw FileSystemException('原子实况导出仅支持 macOS', destination);
+    }
+    final from = utf8.encode('$source\x00');
+    final to = utf8.encode('$destination\x00');
+    final buffer = _malloc(from.length + to.length);
+    if (buffer == nullptr) throw FileSystemException('无法分配导出路径', destination);
+    try {
+      buffer.asTypedList(from.length + to.length)
+        ..setRange(0, from.length, from)
+        ..setRange(from.length, from.length + to.length, to);
+      if (_renameExclusive(buffer, buffer + from.length, 0x4) == 0) return true;
+      final errno = _errno().value;
+      if (errno == 17) return false;
+      throw FileSystemException('无法安全移动导出文件', destination, OSError('原子写入失败', errno));
+    } finally {
+      _free(buffer);
+    }
+  }
+
+  /// 检查 JPEG 的 XMP 和追加视频；不从像素或视频里猜测标签。
   static Map<String, Object?> inspect(String path) {
     final bytes = File(path).readAsBytesSync();
-    final span = findAppendedVideo(bytes);
-    final hasMotionPhotoTag = _find(bytes, 'MotionPhoto'.codeUnits) >= 0;
-    final hasMicroVideo = _find(bytes, 'MicroVideo'.codeUnits) >= 0;
-    final hasAppleId = _find(bytes, 'ContentIdentifier'.codeUnits) >= 0;
+    (int, int)? span;
+    var motionPhoto = false;
+    var microVideo = false;
+    var appleId = false;
+    try {
+      final jpeg = _readJpeg(bytes);
+      span = _appendedVideo(bytes, jpeg);
+      for (final packet in jpeg.xmp) {
+        final text = _xmpText(bytes, packet);
+        if (!_motionXmp(text)) continue;
+        motionPhoto |= text.contains('MotionPhoto');
+        microVideo |= text.contains('MicroVideo');
+        appleId |= text.contains('ContentIdentifier');
+      }
+    } on FormatException {
+      return {
+        'bytes': bytes.length,
+        'videoStart': null,
+        'videoLength': null,
+        'motionPhotoTag': false,
+        'microVideoTag': false,
+        'contentIdentifier': false,
+      };
+    }
     return {
       'bytes': bytes.length,
       'videoStart': span?.$1,
       'videoLength': span?.$2,
-      'motionPhotoTag': hasMotionPhotoTag,
-      'microVideoTag': hasMicroVideo,
-      'contentIdentifier': hasAppleId,
+      'motionPhotoTag': motionPhoto,
+      'microVideoTag': microVideo,
+      'contentIdentifier': appleId,
     };
   }
 
   static String _stem(String path) {
-    final name = path.split('/').last;
+    final name = File(path).uri.pathSegments.last;
     final dot = name.lastIndexOf('.');
     return dot > 0 ? name.substring(0, dot) : name;
   }
 
-  static String _kb(int n) => n >= 1048576 ? '${(n / 1048576).toStringAsFixed(1)} MB' : '${(n / 1024).round()} KB';
+  static String _kb(int bytes) => bytes >= 1048576
+      ? '${(bytes / 1048576).toStringAsFixed(1)} MB'
+      : '${(bytes / 1024).round()} KB';
 }
