@@ -761,7 +761,11 @@ int pc_face_scan(pc_ctx* ctx, const char* root, const char* db,
   std::string werr;
   store.ApplyClusters(updates, &werr);
   store.WriteMeta("model", "arcface-r50-512");
-  store.WriteMeta("threshold", "0.83");
+  {
+    char cut_buf[32];
+    snprintf(cut_buf, sizeof(cut_buf), "%.2f", ClusterCut());
+    store.WriteMeta("threshold", cut_buf);
+  }
 
   if (prog) prog(user, "face", total, total, nullptr);
   if (out_people) *out_people = people;
