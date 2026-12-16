@@ -1280,7 +1280,7 @@ class _Inspector extends StatelessWidget {
                 aspectRatio: 4 / 3,
                 child: item.isVideo
                     ? const ColoredBox(color: Colors.black26, child: Icon(Icons.play_arrow_rounded, size: 48))
-                    : Image.file(File(item.fullPath), fit: BoxFit.contain, cacheWidth: 600,
+                    : Image.file(File(AppState.thumbOf(item.fullPath) ?? item.fullPath), fit: BoxFit.contain, cacheWidth: 480,
                         errorBuilder: (_, _, _) => const ColoredBox(color: Colors.black12, child: Icon(Icons.broken_image_outlined, size: 48))),
               ),
             ),
@@ -1426,7 +1426,7 @@ class _SetupDialogState extends State<_SetupDialog> {
     JobKind.thumbs: '为每张照片生成小图，浏览滚动更顺；全库约 750 MB',
     JobKind.face: '找出照片里的人并按人物分组；全库约 20 分钟，最耗 CPU',
     JobKind.similarity: '算特征，用来找相似图和连拍；约 1 分钟',
-    JobKind.ocr: '读出截图和图片里的文字，之后能按文字搜；全库约 70 分钟',
+    JobKind.ocr: '读出截图和图片里的文字，之后能按文字搜；全库约 15 分钟，随时可以暂停',
   };
 
   @override

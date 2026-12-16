@@ -1271,14 +1271,15 @@ class AppState extends ChangeNotifier {
   }) async {
     Process process;
     try {
-      // 进程内只开 2 条线程：实测 8 进程×2 线程 比 8 进程×8 线程快 3 倍
-      // （Vision 自己已经会用满多核，再叠线程只会在 8 个核上互相抢）。
+      // 进程内只开 1 条线程（实测 6 进程×1 线程和 6 进程×2 线程吞吐几乎一样，
+      // 但总线程数减半，界面解码图片时不会抢不到核）；再用 nice 降一点优先级：
+      // 系统先保证界面把照片显示出来，剩下的核才给文字识别。
       process = await Process.start(
-        EnginePaths.core,
-        ['ocr'],
+        '/usr/bin/nice',
+        ['-n', '10', EnginePaths.core, 'ocr'],
         environment: EnginePaths.childEnv({
           if (fast) 'OCR_FAST': '1',
-          'PHOTOCORE_THREADS': '2',
+          'PHOTOCORE_THREADS': '1',
         }),
       );
     } catch (_) {

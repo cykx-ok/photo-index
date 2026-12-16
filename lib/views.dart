@@ -525,6 +525,13 @@ class _RetryImageState extends State<_RetryImage> {
       fit: BoxFit.cover,
       cacheWidth: 400,
       gaplessPlayback: true,
+      // 加载中给个柔和底色，别透出页面底色（深色模式下看着像一块黑）
+      frameBuilder: (context, child, frame, synchronous) {
+        if (synchronous || frame != null) return child;
+        return ColoredBox(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        );
+      },
       errorBuilder: (_, _, _) {
         // 不在 build 里 setState，排到下一帧
         if (!_failed)
@@ -1720,9 +1727,9 @@ class _PersonDetailState extends State<_PersonDetail> {
                                   child: Icon(Icons.play_arrow_rounded),
                                 )
                               : Image.file(
-                                  File(f.fullPath),
-                                  fit: BoxFit.cover,
-                                  cacheWidth: 216,
+                                      File(AppState.thumbOf(f.fullPath) ?? f.fullPath),
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 216,
                                   errorBuilder: (_, _, _) => const ColoredBox(
                                     color: Colors.black12,
                                     child: Icon(
@@ -2274,18 +2281,21 @@ class _BigPictureState extends State<BigPicture> {
     _schedulePreview(1);
   }
 
+  /// 预先把前后两张的缩略图解码好，切图时先顶上来，不会先黑一下。
   void _schedulePreview(int direction) {
     _prefetch?.cancel();
-    final next = _index + direction;
-    if (next < 0 || next >= _files.length || _files[next].isVideo) return;
-    final path = AppState.thumbOf(_files[next].fullPath);
-    if (path == null) return;
-    _prefetch = Timer(const Duration(milliseconds: 150), () {
-      final cache = PaintingBinding.instance.imageCache;
-      if (cache.currentSizeBytes + 2048 * 1024 > cache.maximumSizeBytes) return;
-      unawaited(
-        precacheImage(FileImage(File(path)), context, onError: (_, _) {}),
-      );
+    final targets = <File>[];
+    for (final d in [direction, -direction]) {
+      final i = _index + d;
+      if (i < 0 || i >= _files.length || _files[i].isVideo) continue;
+      final path = AppState.thumbOf(_files[i].fullPath);
+      if (path != null) targets.add(File(path));
+    }
+    if (targets.isEmpty) return;
+    _prefetch = Timer(const Duration(milliseconds: 120), () {
+      for (final file in targets) {
+        unawaited(precacheImage(FileImage(file), context, onError: (_, _) {}));
+      }
     });
   }
 
@@ -2351,24 +2361,42 @@ class _BigPictureState extends State<BigPicture> {
                 if (item.isVideo)
                   _fallback(item)
                 else
-                  InteractiveViewer(
-                    key: ValueKey(item.fullPath),
-                    maxScale: 6,
-                    child: Image.file(
-                      File(item.fullPath),
-                      fit: BoxFit.contain,
-                      frameBuilder: (_, child, frame, synchronous) {
-                        if (synchronous || frame != null) return child;
-                        final path = AppState.thumbOf(item.fullPath);
-                        if (path == null) return child;
-                        return Image.file(
-                          File(path),
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, _, _) => child,
-                        );
-                      },
-                      errorBuilder: (_, _, _) => _fallback(item),
-                    ),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      // 别再全尺寸解码原图：一张 4000×3000 的照片解出来要几百毫秒到
+                      // 一秒多，期间整屏是纯黑的。按屏幕宽度（Retina 物理像素）解码，
+                      // 底下先铺一张已经缓存好的缩略图，切图时立刻就看得见。
+                      final dpr = MediaQuery.devicePixelRatioOf(context);
+                      final target =
+                          (constraints.maxWidth * dpr).round().clamp(640, 2560);
+                      final thumb = AppState.thumbOf(item.fullPath);
+                      return InteractiveViewer(
+                        key: ValueKey(item.fullPath),
+                        maxScale: 6,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (thumb != null)
+                              Image.file(
+                                File(thumb),
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, _, _) =>
+                                    const SizedBox.shrink(),
+                              ),
+                            Image.file(
+                              File(item.fullPath),
+                              fit: BoxFit.contain,
+                              cacheWidth: target,
+                              frameBuilder: (_, child, frame, synchronous) {
+                                if (synchronous || frame != null) return child;
+                                return const SizedBox.shrink();
+                              },
+                              errorBuilder: (_, _, _) => _fallback(item),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 if (showCaption && _index > 0)
                   Align(
@@ -2521,7 +2549,7 @@ class _SettingsViewState extends State<SettingsView> {
   static const _clearInfo = <String, List<String>>{
     'index': ['删除照片索引？', '只删索引文件。照片清单还在，下次打开会重新扫描一遍（约 20 秒）。照片原图不受影响。'],
     'hashes': ['删除相似度特征？', '删掉后「相似」页会空着，需要重新计算（约 3 分钟）。照片原图不受影响。'],
-    'ocr': ['删除图中文字？', '删掉后「图中文字」页会空着，需要重新识别（约 10 分钟）。照片原图不受影响。'],
+    'ocr': ['删除图中文字？', '删掉后「图中文字」页会空着，需要重新识别（约 15 分钟）。照片原图不受影响。'],
     'thumbs': ['删除缩略图缓存？', '删掉后浏览会先空白一下再逐张重建，滚动会暂时变慢。照片原图不受影响。'],
     'faces': [
       '删除人脸分析结果？',
@@ -3093,7 +3121,7 @@ class _SettingsViewState extends State<SettingsView> {
             dense: true,
             title: const Text('照片文字识别用精确模式', style: TextStyle(fontSize: 14)),
             subtitle: Text(
-              '截图始终用精确模式。照片默认用快速模式，速度快 4 倍；开启后照片也用精确模式，全量识别会多花约 8 分钟。',
+              '截图始终用精确模式（缩到 1024 像素）。照片默认用快速模式（缩到 640 像素），速度约快一半；开启后照片也用精确模式，全量识别会多花约 4 分钟。',
               style: TextStyle(color: scheme.outline, fontSize: 12),
             ),
             value: state.accuratePhotos,

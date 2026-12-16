@@ -13,16 +13,17 @@ std::string pc_ocr_path(const char* path, bool fast) {
     NSURL* url = [NSURL fileURLWithPath:p isDirectory:NO];
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, nullptr);
     if (src == nullptr) return "";
-    // 必须缩到 2048 再送 Vision：直接全尺寸（4096×3072）单张要 0.5 秒以上，
-    // 而且 99% 的照片里文字在 2048 下依然清晰。截图类也不会因缩小而丢字。
-    int max_px = 1280;
+    // 必须缩图再送 Vision：直接全尺寸（4096×3072）单张要 0.5 秒以上。
+    // 2026-12 二次提速实测（1024/768/640/512 四档）：
+    //   精确模式（截图）：1024 认字量是 1280 的 92%，耗时省约 15%；
+    //   快速模式（照片）：640 仍能认出 35/39 张有字照片，耗时只有 1024 的 7 成。
+    // 注意 Vision 的 Fast 等级不支持中文（整段识别为空），所以只能靠降分辨率提速。
+    int max_px = 1024;
     if (const char* e = getenv("PHOTOCORE_OCR_PX")) {
       const int v = atoi(e);
       if (v >= 320 && v <= 4096) max_px = v;
     }
-    // fast 只降分辨率，不降识别等级：Vision 的 Fast 等级不支持中文（整段变乱码拉丁），
-    // 所以“快”这条路只能靠少解码一些像素来省。1024 下截图仍有 85% 字准。
-    if (fast && max_px > 1024) max_px = 1024;
+    if (fast && max_px > 640) max_px = 640;
     NSDictionary* opts = @{
       (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
       (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
