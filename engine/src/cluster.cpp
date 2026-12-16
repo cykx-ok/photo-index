@@ -122,6 +122,9 @@ AggloResult AverageLinkage(std::vector<float> dist, int n, float cut,
     heap.pop();
     if (!alive[it.i] || !alive[it.j]) continue;
     if (nn[it.i] != it.j) continue;   // 惰性失效的旧条目，直接丢
+    // 同一个最近邻在多次合并后距离会变（只会变大）：堆里还留着旧距离的条目，
+    // 只比对 nn 会把过期的 d 当成当前距离，阈值判断（d > cut）就会放错/错停。
+    if (it.d != nd[it.i]) continue;
     if (shares_photo(it.i, it.j)) {
       // 同一张照片出现过，绝不可能同一个人：把这条边废掉，两边重算最近邻
       dist[static_cast<size_t>(it.i) * n + it.j] = kInf;

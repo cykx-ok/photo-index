@@ -3080,7 +3080,7 @@ class _PeopleTabState extends State<PeopleTab> {
     return out.isEmpty ? [g] : out;
   }
 
-  /// 用更严的阈值把这一组重新切开（0.87 vs 默认 0.83）
+  /// 用更严的阈值把这一组重新切开（0.45 vs 默认 0.55）
   Future<void> _split(PersonGroup g) async {
     final ids = {for (final f in g.faces) f.item.id};
     final subset = _recs.where((f) => ids.contains(f.item.id)).toList();
@@ -3090,7 +3090,7 @@ class _PeopleTabState extends State<PeopleTab> {
       );
       return;
     }
-    final subs = clusterFaces(subset, cut: 0.87, minSize: 2);
+    final subs = clusterFaces(subset, cut: 0.45, minSize: 2);
     if (subs.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('这一组已经很纯了，提高阈值也拆不开')),
@@ -3225,7 +3225,7 @@ class _PeopleTabState extends State<PeopleTab> {
               leading: Icon(Icons.call_split, size: 19, color: _accent),
               title: Text('拆开这一组',
                   style: TextStyle(color: _textPri, fontSize: 13)),
-              subtitle: Text('按更严的阈值（0.87）重算，分的可能是两个人',
+              subtitle: Text('按更严的阈值（0.45）重算，分的可能是两个人',
                   style: TextStyle(color: _textSec, fontSize: 11)),
               onTap: () => Navigator.pop(ctx, 'split'),
             ),
