@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>菜鱼 · photo-index</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#121A32"/><stop offset="1" stop-color="#333368"/>
+    </linearGradient>
+    <linearGradient id="fish" x1="0" y1="0" x2="1" y2=".5">
+      <stop stop-color="#62BDD9"/><stop offset="1" stop-color="#9EF6D7"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2=".9" y2="1">
+      <stop stop-color="#A7F5DD"/><stop offset="1" stop-color="#83EDDA"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2=".9" y2="1">
+      <stop stop-color="#A7F5DD"/><stop offset="1" stop-color="#83EDDA"/>
+    </linearGradient>
+    <g id="fishmark">
+      <path fill="#62BDD9" d="M-62 0Q-95-34-130-43Q-102-4-130 43Q-92 31-62 0M-30-29Q-31-62 17-63L38-36Z"/>
+      <path fill="url(#fish)" d="M-68 0Q13-99 113 0Q13 99-68 0"/>
+      <path fill="#fff" opacity=".38" d="M-68 0Q13 99 113 0Q27 47-68 0"/>
+      <path stroke="#303866" stroke-width="5.5" fill="none" d="M36-48Q6 0 36 48"/>
+      <circle cx="70" cy="-7" r="7" fill="#151D39"/><circle cx="72" cy="-9" r="2.2" fill="#fff"/>
+      <circle cx="134" cy="-18" r="6" fill="#FFBF8E"/><circle cx="156" cy="-39" r="4" fill="#FFBF8E"/>
+    </g>
+  </defs>
+  <rect width="1024" height="1024" rx="238" fill="url(#sky)"/>
+  <circle cx="695" cy="347" r="407" fill="#484782" opacity=".73"/>
+  <g fill="none" stroke="#9594EC" opacity=".31">
+    <circle cx="695" cy="347" r="440" stroke-width="5"/>
+    <circle cx="695" cy="347" r="486" stroke-width="4" stroke-dasharray="5 20"/>
+  </g>
+  <g fill="none" stroke="#83E8D0" stroke-width="7" opacity=".3">
+    <path d="M-90 690C175 670 273 541 433 575S758 742 1136 546"/>
+    <path d="M-90 726C175 706 273 577 433 611S758 778 1136 582"/>
+    <path d="M-90 762C175 742 273 613 433 647S758 814 1136 618"/>
+    <path d="M-90 798C175 778 273 649 433 683S758 850 1136 654"/>
+  </g>
+  <g>
+    <rect x="214" y="226" width="596" height="472" rx="60" fill="none" stroke="#F6F7FF" stroke-width="26"/>
+    <circle cx="674" cy="330" r="34" fill="#FFBF8E"/>
+    <path d="M252 642L392 472L470 554L540 492L700 642H252Z" fill="#83EDDA" opacity=".88"/>
+    <g transform="translate(556 706) rotate(-14) scale(1.5)"><use href="#fishmark"/></g>
+  </g>
+  <circle cx="846" cy="212" r="32" fill="#FFBF8E"/>
+</svg>

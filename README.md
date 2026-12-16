@@ -1,23 +1,5 @@
 # 🐟 菜鱼照片小助手 · Caiyu Photo Index
 
-[![版本 release](https://img.shields.io/github/v/release/cykx-ok/photo-index?label=release&color=168078)](https://github.com/cykx-ok/photo-index/releases)
-[![平台 platform](https://img.shields.io/badge/macOS%20%C2%B7%20Android%20%C2%B7%20iOS-10334c)](#下载)
-[![许可 license](https://img.shields.io/github/license/cykx-ok/photo-index?color=168078)](LICENSE)
-
-**简体中文** ｜ [English](#english)
-
-<p align="center">
-  <img src="screenshots/app-icon.png" width="144" alt="菜鱼照片小助手：深海相框与游鱼图标">
-</p>
-
-![示意图：同一个人的照片按人脸自动聚成一组](screenshots/people-diagram.png)
-
-> 上图是示意图，卡片与头像为占位图形；真实界面里显示的是你自己的头像网格，只在本机。
-
----
-
-## 中文
-
 <!-- intro:zh:start -->
 **手机空间不够了，照片又舍不得删？把照片和视频搬到电脑，实况还能动，找人、搜字也一样方便。**
 
@@ -29,27 +11,30 @@
 人脸和文字识别都在本机完成，不用注册账号，也不用把相册上传到云端。
 <!-- intro:zh:end -->
 
-### 高清演示
+[![版本](https://img.shields.io/github/v/release/cykx-ok/photo-index?label=version&color=168078)](https://github.com/cykx-ok/photo-index/releases)
+[![平台](https://img.shields.io/badge/macOS%20%C2%B7%20Android%20%C2%B7%20iOS-10334c)](#下载)
+[![芯片](https://img.shields.io/badge/macOS-Apple%20%E8%8A%AF%E7%89%87%20%28M1%20%E5%8F%8A%E4%BB%A5%E5%90%8E%29-5b5bd6)](#下载)
+[![许可](https://img.shields.io/github/license/cykx-ok/photo-index?color=168078)](LICENSE)
 
-![菜鱼桌面版：按天浏览、切换平铺、打开大图](screenshots/promo/library.gif)
+**简体中文** ｜ [English](#english)
 
-[文件名搜索](screenshots/promo/search.gif) · [任务暂停与继续](screenshots/promo/tasks.gif) · [深海 / 白天主题](screenshots/promo/themes.gif) · [手机相册](screenshots/promo/mobile.gif)
+<p align="center">
+  <img src="screenshots/app-icon.png" width="144" alt="菜鱼照片小助手：深海相框与游鱼图标">
+</p>
 
-五支 GIF 均为 1440 × 1000，由真实界面与示例数据合成，并非设备录屏。[在项目介绍页按需播放](https://cykx-ok.github.io/posts/7/)。
+---
 
-> **v0.6.13**：修复 macOS 查看照片时动态只读文字可能触发的退出问题，并补充预览回归测试。[六款产品对照与测试场景](docs/product-review-2026-12.md)。
-
-[Live Photo 和动态照片互转，人物按脸聚类：菜鱼照片小助手](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
+## 中文
 
 ### 下载
 
 **下载：从正式发布页选择安装包** · 2026-12-15 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases) · [完整项目介绍](https://cykx-ok.github.io/#project-photo-index)
 
-| 平台 | 下载 | 大小 | 系统要求 |
-|---|---|---|---|
-| **macOS** | [DMG / ZIP](https://github.com/cykx-ok/photo-index/releases/latest) | — | macOS 13+，Apple Silicon（M1 及以后） |
-| **Android** | [APK (arm64-v8a / armeabi-v7a / x86_64)](https://github.com/cykx-ok/photo-index/releases/latest) | — | Android 8.0+；不确定选 arm64-v8a |
-| **iOS** | [IPA](https://github.com/cykx-ok/photo-index/releases/latest) | — | iOS 15+，需自行签名 |
+| 平台 | 下载 | 系统要求 |
+|---|---|---|
+| **macOS** | [DMG / ZIP](https://github.com/cykx-ok/photo-index/releases/latest) | macOS 13+ · Apple 芯片（M1 及以后） |
+| **Android** | [APK (arm64-v8a / armeabi-v7a / x86_64)](https://github.com/cykx-ok/photo-index/releases/latest) | Android 8.0+；不确定选 arm64-v8a |
+| **iOS** | [IPA](https://github.com/cykx-ok/photo-index/releases/latest) | iOS 15+，需自行签名 |
 
 安装：
 
@@ -57,7 +42,26 @@
 2. **Android** —— 按机型架构选 APK（不确定就选 arm64-v8a）。覆盖安装请选择与已装版本架构、签名一致的包；遇到签名或版本冲突，不要为安装而直接卸载，先备份应用数据。
 3. **iOS** —— IPA 需自行签名，也可以按 [BUILD.md](BUILD.md) 编译。
 
-### 昼夜预览
+### 功能
+
+| 功能 | 说明 |
+|---|---|
+| 时间轴浏览 | 年 / 月 / 日分组、网格与列表两种密度、原图与信息面板、视频首帧预览 |
+| 相似照片 | 9×8 dHash（64 位）分桶 + 汉明距离聚类，把连拍、重复保存、截图副本归到一组 |
+| 图中文字搜索 | 离线 OCR，结果持久化；多词 AND、命中片段裁切与高亮 |
+| 人脸找人 | YuNet 检测 → ArcFace R50 512 维特征 → 平均链接聚类（相似度 0.55）；人物命名、隐藏、按时间轴看某个人的照片 |
+| 实况照片 | 识别 iOS / Android 两种实况封装，实况 ↔ 动态照片互转 |
+| 空间治理 | 占用分析（类型 / 年份 / 月份 / 设备 / 地点）、缩略图缓存统计、按组清理、导出压缩、本地备份 zip |
+| 索引维护 | 复用本地缓存，支持清空缓存和重建索引 |
+
+### 快速上手
+
+1. **先浏览**：Mac 选择照片目录，手机选择允许访问的照片。首次扫描耗时取决于数量和设备，之后可复用本地索引。
+2. **找票根或截图**：在「图中文字」中启动识别，完成后搜索地名或店名。Mac 照片页也可以按日期范围筛选，或用双引号搜索完整短语。
+3. **整理连拍**：在「相似」中逐组比对，确认清晰度和实况内容后再决定保留哪张。
+4. **搬到电脑**：导出后通过数据线或自选存储服务转移。需要保留实况时，记得同时备份配对的视频；核验副本后再清理手机。
+
+### 截图
 
 新用户默认进入「深海」。桌面侧栏的太阳或月亮、手机照片页左上角的小鱼都能切换主题。想让界面随系统变化，可在设置里选择「跟随系统」。
 
@@ -73,24 +77,31 @@
 
 静态分步查看：[平铺](screenshots/caiyu-grid.png) → [搜索「山野」](screenshots/caiyu-search.png) → [大图预览](screenshots/caiyu-viewer.png)。截图由 Flutter 界面渲染，使用[公开样片和模拟日期](screenshots/SOURCES.md)，不含私人相册。
 
-### 快速上手
+![示意图：同一个人的照片按人脸自动聚成一组](screenshots/people-diagram.png)
 
-1. **先浏览**：Mac 选择照片目录，手机选择允许访问的照片。首次扫描耗时取决于数量和设备，之后可复用本地索引。
-2. **找票根或截图**：在「图中文字」中启动识别，完成后搜索地名或店名。Mac 照片页也可以按日期范围筛选，或用双引号搜索完整短语。
-3. **整理连拍**：在「相似」中逐组比对，确认清晰度和实况内容后再决定保留哪张。
-4. **搬到电脑**：导出后通过数据线或自选存储服务转移。需要保留实况时，记得同时备份配对的视频；核验副本后再清理手机。
+> 上图是示意图，卡片与头像为占位图形；真实界面里显示的是你自己的头像网格，只在本机。
 
-### 功能
+#### 高清演示
 
-| 功能 | 说明 |
-|---|---|
-| 时间轴浏览 | 年 / 月 / 日分组、网格与列表两种密度、原图与信息面板、视频首帧预览 |
-| 相似照片 | 9×8 dHash（64 位）分桶 + 汉明距离聚类，把连拍、重复保存、截图副本归到一组 |
-| 图中文字搜索 | 离线 OCR，结果持久化；多词 AND、命中片段裁切与高亮 |
-| 人脸找人 | YuNet 检测 → ArcFace R50 512 维特征 → 平均链接聚类（相似度 0.55）；人物命名、隐藏、按时间轴看某个人的照片 |
-| 实况照片 | 识别 iOS / Android 两种实况封装，实况 ↔ 动态照片互转 |
-| 空间治理 | 占用分析（类型 / 年份 / 月份 / 设备 / 地点）、缩略图缓存统计、按组清理、导出压缩、本地备份 zip |
-| 索引维护 | 复用本地缓存，支持清空缓存和重建索引 |
+![菜鱼桌面版：按天浏览、切换平铺、打开大图](screenshots/promo/library.gif)
+
+[文件名搜索](screenshots/promo/search.gif) · [任务暂停与继续](screenshots/promo/tasks.gif) · [深海 / 白天主题](screenshots/promo/themes.gif) · [手机相册](screenshots/promo/mobile.gif)
+
+五支 GIF 均为 1440 × 1000，由真实界面与示例数据合成，并非设备录屏。[在项目介绍页按需播放](https://cykx-ok.github.io/posts/7/)。
+
+> **v0.6.13**：修复 macOS 查看照片时动态只读文字可能触发的退出问题，并补充预览回归测试。[六款产品对照与测试场景](docs/product-review-2026-12.md)。
+
+[Live Photo 和动态照片互转，人物按脸聚类：菜鱼照片小助手](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
+
+### 从源码构建
+
+见 [BUILD.md](BUILD.md)：环境版本、引擎与 App 的编译顺序、三端打包命令，以及踩过的坑（AGP 8 的 `BuildConfig`、macOS `.app` 要手工补引擎、Gradle journal 锁、APK 版本号公式）。
+
+模型权重（`yunet.onnx`、`sface.onnx`、`w600k_r50.onnx`）和 ONNX Runtime 不打进仓库，先跑：
+
+```bash
+./scripts/fetch-models.sh
+```
 
 ### 技术架构
 
@@ -126,28 +137,6 @@ macos/                   Swift：窗口与引擎加载
 | 文字识别 | Vision OCR | ML Kit 中文 | Vision OCR |
 | 实况照片 | iOS / Android 双封装识别 + 互转 | 同左 | 同左 |
 
-### 数据放在哪
-
-| 内容 | 位置 |
-|---|---|
-| 照片源 | 默认 `~/Pictures/相册`（Mac），可在设置里改 |
-| 索引与缩略图 | `~/Library/Application Support/相册小帮手/`（目录名沿用旧称，不会因为改名丢索引：`scan-cache.json`、`hashes.json`、`faces.json`、`ocr.json`、`thumbs/`、`face_covers/`） |
-| 导出副本 | `~/Pictures/相册导出/<时间>/`，备份 zip 默认落在桌面 |
-| 人脸库 | SQLite（默认 `~/Projects/face-arcface.db`） |
-| 移动端 | 应用私有目录，OCR 索引键 `ocr.index.v1` |
-
-本地识别不会自动上传照片或特征。导出副本由你选择保存和分享的位置。
-
-### 自己编译
-
-见 [BUILD.md](BUILD.md)：环境版本、引擎与 App 的编译顺序、三端打包命令，以及踩过的坑（AGP 8 的 `BuildConfig`、macOS `.app` 要手工补引擎、Gradle journal 锁、APK 版本号公式）。
-
-模型权重（`yunet.onnx`、`sface.onnx`、`w600k_r50.onnx`）和 ONNX Runtime 不打进仓库，先跑：
-
-```bash
-./scripts/fetch-models.sh
-```
-
 ### 文档
 
 | 文档 | 内容 |
@@ -159,26 +148,26 @@ macos/                   Swift：窗口与引擎加载
 | [docs/FIX-cluster-cut.md](docs/FIX-cluster-cut.md) | 修「所有人在人物页被并成一个人」：聚类阈值 0.83 → 0.45 的实测依据 |
 | [docs/ARCHIVE.md](docs/ARCHIVE.md) | 完整档案：引擎、通道、性能基线、装机路径、已知限制 |
 
+### 隐私与数据
+
+| 内容 | 位置 |
+|---|---|
+| 照片源 | 默认 `~/Pictures/相册`（Mac），可在设置里改 |
+| 索引与缩略图 | `~/Library/Application Support/相册小帮手/`（目录名沿用旧称，不会因为改名丢索引：`scan-cache.json`、`hashes.json`、`faces.json`、`ocr.json`、`thumbs/`、`face_covers/`） |
+| 导出副本 | `~/Pictures/相册导出/<时间>/`，备份 zip 默认落在桌面 |
+| 人脸库 | SQLite（默认 `~/Projects/face-arcface.db`） |
+| 移动端 | 应用私有目录，OCR 索引键 `ocr.index.v1` |
+
+本地识别不会自动上传照片或特征。导出副本由你选择保存和分享的位置。
+
 ### 已知限制
 
-- macOS 端只支持 Apple Silicon；安装包未签名，首次启动要右键打开。
+- macOS 端只支持 Apple 芯片（M1 及以后）；安装包未签名，首次启动要右键打开。
 - iOS 端只能读「照片」App 的相册，不能指任意目录；IPA 未签名，需要自签。
 - 人脸聚类是轻量的层次聚类：人很多、角度跨度很大时仍可能合并错误，阈值在 `engine/src/api.cpp` 的 `PHOTOCORE_CLUSTER_CUT`（默认 0.45，即相似度 0.55）与 Android 的 `FaceEngine.kt` 里可调。
 - 移动端到电脑的搬运走「导出 / 打包 + 网盘或数据线」，应用本身不做局域网直传。
 - 安卓 release 包沿用 debug 签名，只适合自用分发，不能上架。
 - 安装包体积（APK 215 MB）主要来自 166 MB 的 ArcFace 模型。
-
-### 许可
-
-代码以 MIT 发布，见 [LICENSE](LICENSE)；模型与第三方运行时另见 [NOTICE.md](NOTICE.md)。
-
-| 组件 | 许可 | 备注 |
-|---|---|---|
-| YuNet 2023mar（`yunet.onnx`） | MIT | 可商用 |
-| SFace 2021dec（`sface.onnx`） | Apache-2.0 | 可商用，可作为 ArcFace 的降级方案（128 维） |
-| ArcFace w600k_r50（`w600k_r50.onnx`） | InsightFace 非商用 | 仅限研究/个人使用，仓库不包含、由脚本下载 |
-| ONNX Runtime | MIT | 由脚本下载 |
-| ML Kit / Vision | Google / Apple 条款 | 随系统与应用分发 |
 
 ---
 
@@ -193,25 +182,15 @@ macos/                   Swift：窗口与引擎加载
 
 Face and text recognition run entirely on-device. No account, no upload of your library to a cloud.
 
-### HD demos
-
-[Desktop library](screenshots/promo/library.gif) · [Filename search](screenshots/promo/search.gif) · [Pause and resume](screenshots/promo/tasks.gif) · [Themes](screenshots/promo/themes.gif) · [Mobile library](screenshots/promo/mobile.gif)
-
-All five GIFs are 1440 × 1000 and assembled from real app screens with sample data. [Play them on demand on the project page](https://cykx-ok.github.io/posts/7/).
-
-> **v0.6.13** fixes a macOS crash involving dynamic read-only text while viewing photos and adds preview regression coverage.
-
-[Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#project-photo-index)
-
 ### Download
 
 **Choose an installer from the latest published release** · 2026-12-15 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases) · [Project overview](https://cykx-ok.github.io/#project-photo-index)
 
-| Platform | Download | Size | Requirements |
-|---|---|---|---|
-| **macOS** | [DMG / ZIP](https://github.com/cykx-ok/photo-index/releases/latest) | — | macOS 13+, Apple Silicon (M1 or later) |
-| **Android** | [APK (arm64-v8a / armeabi-v7a / x86_64)](https://github.com/cykx-ok/photo-index/releases/latest) | — | Android 8.0+; pick arm64-v8a if unsure |
-| **iOS** | [IPA](https://github.com/cykx-ok/photo-index/releases/latest) | — | iOS 15+, sign it yourself |
+| Platform | Download | Requirements |
+|---|---|---|
+| **macOS** | [DMG / ZIP](https://github.com/cykx-ok/photo-index/releases/latest) | macOS 13+ · Apple Silicon (M1 or later) |
+| **Android** | [APK (arm64-v8a / armeabi-v7a / x86_64)](https://github.com/cykx-ok/photo-index/releases/latest) | Android 8.0+; pick arm64-v8a if unsure |
+| **iOS** | [IPA](https://github.com/cykx-ok/photo-index/releases/latest) | iOS 15+, sign it yourself |
 
 Installing:
 
@@ -219,7 +198,26 @@ Installing:
 2. **Android** — pick the APK that matches your CPU (arm64-v8a if unsure). For an in-place upgrade, match the existing installation's ABI and signing key. If Android reports a conflict, back up app data before considering an uninstall.
 3. **iOS** — the IPA is unsigned. Sign it yourself, or build from source with [BUILD.md](BUILD.md).
 
-### Themes
+### Features
+
+| Feature | What it does |
+|---|---|
+| Timeline browsing | Year / month / day grouping, grid and list densities, original-size view with an info panel, video first-frame previews |
+| Similar photos | 9×8 dHash (64-bit) bucketing + Hamming clustering groups bursts, re-saves and duplicated screenshots |
+| In-image text search | Offline OCR with persisted results; multi-word AND, hit snippets cropped and highlighted |
+| Find by face | YuNet detection → ArcFace R50 512-d embeddings → average-linkage clustering (0.55 similarity); rename, hide, or browse one person along the timeline |
+| Live Photos | Recognises both the iOS and the Android container; converts Live Photo ↔ Motion Photo byte-for-byte |
+| Space management | Usage breakdown (type / year / month / device / place), thumbnail cache stats, per-group cleanup, compressed export, local backup zip |
+| Index maintenance | Reuses the local cache; clear the cache or rebuild the index on demand |
+
+### Quick start
+
+1. **Browse first.** On Mac pick a photo folder; on mobile grant photo access. The first scan takes as long as your library requires, and later launches reuse the local index.
+2. **Find a receipt or a screenshot.** Start recognition in "Text in photos", then search a place or shop name. To find files by name only, use the search box on the photos page.
+3. **Tidy up bursts.** In "Similar", compare group by group; check sharpness and Live Photo contents before deciding what to keep.
+4. **Move to the computer.** Export, then transfer over a cable or your own storage service. If Live Photos matter, back up the paired videos too, and verify the copies before cleaning the phone.
+
+### Screenshots
 
 New installs start in Deep Sea. On the desktop, the sun or moon at the bottom of the sidebar switches themes; on mobile, the little fish at the top-left of the photo page does the same. To follow the system appearance, choose "Follow system" in Settings.
 
@@ -235,24 +233,29 @@ New installs start in Deep Sea. On the desktop, the sun or moon at the bottom of
 
 Step-by-step stills: [tile view](screenshots/caiyu-grid.png) → [searching "山野"](screenshots/caiyu-search.png) → [full-screen viewer](screenshots/caiyu-viewer.png). These are Flutter renders using [public sample photos and simulated dates](screenshots/SOURCES.md); no private albums are involved.
 
-### Quick start
+![Diagram: one person's photos grouped automatically by face](screenshots/people-diagram.png)
 
-1. **Browse first.** On Mac pick a photo folder; on mobile grant photo access. The first scan takes as long as your library requires, and later launches reuse the local index.
-2. **Find a receipt or a screenshot.** Start recognition in "Text in photos", then search a place or shop name. To find files by name only, use the search box on the photos page.
-3. **Tidy up bursts.** In "Similar", compare group by group; check sharpness and Live Photo contents before deciding what to keep.
-4. **Move to the computer.** Export, then transfer over a cable or your own storage service. If Live Photos matter, back up the paired videos too, and verify the copies before cleaning the phone.
+> The image above is a diagram: cards and avatars are placeholders. In the real app you see your own grid of faces, on this machine only.
 
-### Features
+#### HD demos
 
-| Feature | What it does |
-|---|---|
-| Timeline browsing | Year / month / day grouping, grid and list densities, original-size view with an info panel, video first-frame previews |
-| Similar photos | 9×8 dHash (64-bit) bucketing + Hamming clustering groups bursts, re-saves and duplicated screenshots |
-| In-image text search | Offline OCR with persisted results; multi-word AND, hit snippets cropped and highlighted |
-| Find by face | YuNet detection → ArcFace R50 512-d embeddings → average-linkage clustering (0.55 similarity); rename, hide, or browse one person along the timeline |
-| Live Photos | Recognises both the iOS and the Android container; converts Live Photo ↔ Motion Photo byte-for-byte |
-| Space management | Usage breakdown (type / year / month / device / place), thumbnail cache stats, per-group cleanup, compressed export, local backup zip |
-| Index maintenance | Reuses the local cache; clear the cache or rebuild the index on demand |
+[Desktop library](screenshots/promo/library.gif) · [Filename search](screenshots/promo/search.gif) · [Pause and resume](screenshots/promo/tasks.gif) · [Themes](screenshots/promo/themes.gif) · [Mobile library](screenshots/promo/mobile.gif)
+
+All five GIFs are 1440 × 1000 and assembled from real app screens with sample data. [Play them on demand on the project page](https://cykx-ok.github.io/posts/7/).
+
+> **v0.6.13** fixes a macOS crash involving dynamic read-only text while viewing photos and adds preview regression coverage.
+
+[Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#project-photo-index)
+
+### Building from source
+
+See [BUILD.md](BUILD.md) for toolchain versions, the engine-then-app build order, the packaging commands for all three platforms, and the pitfalls already hit (AGP 8 `BuildConfig`, the macOS `.app` needing the engine copied in by hand, Gradle journal locks, the APK version-code formula).
+
+Model weights (`yunet.onnx`, `sface.onnx`, `w600k_r50.onnx`) and ONNX Runtime are not committed. Fetch them first:
+
+```bash
+./scripts/fetch-models.sh
+```
 
 ### Architecture
 
@@ -288,28 +291,6 @@ Platform split:
 | Text recognition | Vision OCR | ML Kit Chinese | Vision OCR |
 | Live Photos | Both containers recognised + converted | Same | Same |
 
-### Where data lives
-
-| What | Where |
-|---|---|
-| Photo source | `~/Pictures/相册` by default on Mac; changeable in Settings |
-| Index and thumbnails | `~/Library/Application Support/相册小帮手/` — the folder keeps the old name so renaming the app does not lose the index: `scan-cache.json`, `hashes.json`, `faces.json`, `ocr.json`, `thumbs/`, `face_covers/` |
-| Exports | `~/Pictures/相册导出/<timestamp>/`; backup zips land on the Desktop by default |
-| Face database | SQLite (`~/Projects/face-arcface.db` by default) |
-| Mobile | App-private directory; OCR index key `ocr.index.v1` |
-
-On-device recognition never uploads photos or embeddings. Where exported copies are stored and shared is entirely your choice.
-
-### Building from source
-
-See [BUILD.md](BUILD.md) for toolchain versions, the engine-then-app build order, the packaging commands for all three platforms, and the pitfalls already hit (AGP 8 `BuildConfig`, the macOS `.app` needing the engine copied in by hand, Gradle journal locks, the APK version-code formula).
-
-Model weights (`yunet.onnx`, `sface.onnx`, `w600k_r50.onnx`) and ONNX Runtime are not committed. Fetch them first:
-
-```bash
-./scripts/fetch-models.sh
-```
-
 ### Documentation
 
 | Document | Contents |
@@ -321,25 +302,41 @@ Model weights (`yunet.onnx`, `sface.onnx`, `w600k_r50.onnx`) and ONNX Runtime ar
 | [docs/FIX-cluster-cut.md](docs/FIX-cluster-cut.md) | Fixing "everyone merged into one person": the evidence behind moving the clustering cut from 0.83 to 0.45 |
 | [docs/ARCHIVE.md](docs/ARCHIVE.md) | Full archive: engine, channels, performance baselines, install paths, known limits |
 
+### Privacy & data
+
+| What | Where |
+|---|---|
+| Photo source | `~/Pictures/相册` by default on Mac; changeable in Settings |
+| Index and thumbnails | `~/Library/Application Support/相册小帮手/` — the folder keeps the old name so renaming the app does not lose the index: `scan-cache.json`, `hashes.json`, `faces.json`, `ocr.json`, `thumbs/`, `face_covers/` |
+| Exports | `~/Pictures/相册导出/<timestamp>/`; backup zips land on the Desktop by default |
+| Face database | SQLite (`~/Projects/face-arcface.db` by default) |
+| Mobile | App-private directory; OCR index key `ocr.index.v1` |
+
+On-device recognition never uploads photos or embeddings. Where exported copies are stored and shared is entirely your choice.
+
 ### Known limitations
 
-- macOS builds are Apple Silicon only, and the installer is unsigned — right-click → Open on first launch.
+- macOS builds are Apple Silicon (M1 or later) only, and the installer is unsigned — right-click → Open on first launch.
 - On iOS the app can only read the Photos library, not an arbitrary folder; the IPA is unsigned and needs signing.
 - Face clustering is lightweight hierarchical clustering: with many people and wide pose variation it can still merge the wrong faces. The threshold is adjustable in `PHOTOCORE_CLUSTER_CUT` (`engine/src/api.cpp`, default 0.45, i.e. 0.55 similarity) and in Android's `FaceEngine.kt`.
 - Moving photos from phone to computer is "export / pack + cloud drive or cable"; the app itself does no LAN transfer.
 - The Android release build still uses the debug keystore — fine for personal distribution, not for store submission.
 - The APK is 215 MB mostly because of the 166 MB ArcFace model.
 
-### License
+---
+
+## 许可 / License
+
+代码以 MIT 发布，见 [LICENSE](LICENSE)；模型与第三方运行时另见 [NOTICE.md](NOTICE.md)。
 
 Code is MIT, see [LICENSE](LICENSE); models and third-party runtimes are covered in [NOTICE.md](NOTICE.md).
 
-| Component | License | Notes |
+| 组件 / Component | 许可 / License | 备注 / Notes |
 |---|---|---|
-| YuNet 2023mar (`yunet.onnx`) | MIT | Commercial use allowed |
-| SFace 2021dec (`sface.onnx`) | Apache-2.0 | Commercial use allowed; usable as a 128-d fallback for ArcFace |
-| ArcFace w600k_r50 (`w600k_r50.onnx`) | InsightFace, non-commercial | Research / personal use only; not in this repo, downloaded by script |
-| ONNX Runtime | MIT | Downloaded by script |
-| ML Kit / Vision | Google / Apple terms | Shipped with the system and the app |
+| YuNet 2023mar（`yunet.onnx`） | MIT | 可商用 / Commercial use allowed |
+| SFace 2021dec（`sface.onnx`） | Apache-2.0 | 可商用，可作为 ArcFace 的降级方案（128 维）/ Commercial use allowed; usable as a 128-d fallback for ArcFace |
+| ArcFace w600k_r50（`w600k_r50.onnx`） | InsightFace 非商用 / non-commercial | 仅限研究/个人使用，仓库不包含、由脚本下载 / Research or personal use only; not in this repo, downloaded by script |
+| ONNX Runtime | MIT | 由脚本下载 / Downloaded by script |
+| ML Kit / Vision | Google / Apple 条款 / terms | 随系统与应用分发 / Shipped with the system and the app |
 
 [回到中文](#中文)
