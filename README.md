@@ -1,3 +1,7 @@
+**[▶ 打开菜鱼照片小助手全屏导览 · 16 项功能](https://cykx-ok.github.io/?tour=photo-index#lab)**　无需安装，点击菜单即可切换画面。
+
+[![菜鱼照片小助手功能预览，点击进入全屏导览](screenshots/github-tour.jpg)](https://cykx-ok.github.io/?tour=photo-index#lab)
+
 # 🐟 菜鱼照片小助手 · Caiyu Photo Index
 
 <!-- intro:zh:start -->
