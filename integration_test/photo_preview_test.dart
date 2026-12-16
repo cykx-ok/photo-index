@@ -96,7 +96,12 @@ void main() {
             await tester.pumpAndSettle();
           }
         }
-        await tester.tap(find.byTooltip('关闭'));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BigPicture),
+            matching: find.byTooltip('关闭'),
+          ),
+        );
         await tester.pumpAndSettle();
         expect(find.byType(BigPicture), findsNothing);
         expect(tester.takeException(), isNull);
