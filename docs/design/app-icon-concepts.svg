@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="680" viewBox="0 0 1560 680">
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#111A31"/><stop offset="1" stop-color="#343467"/></linearGradient>
+    <linearGradient id="aqua" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#80E7D3"/><stop offset="1" stop-color="#37C7A0"/></linearGradient>
+    <linearGradient id="coral" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#FFBD90"/><stop offset="1" stop-color="#F08B62"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#111A31" flood-opacity=".16"/></filter>
+    <clipPath id="c1"><rect x="95" y="72" width="390" height="390" rx="92"/></clipPath>
+    <clipPath id="c2"><rect x="585" y="72" width="390" height="390" rx="92"/></clipPath>
+    <clipPath id="c3"><rect x="1075" y="72" width="390" height="390" rx="92"/></clipPath>
+  </defs>
+  <rect width="1560" height="680" rx="36" fill="#F7FCFC"/>
+  <!-- A: album frame and fish in one clear silhouette -->
+  <g filter="url(#shadow)"><rect x="95" y="72" width="390" height="390" rx="92" fill="url(#sea)"/></g>
+  <g clip-path="url(#c1)">
+    <path d="M70 388 Q180 335 280 380 T510 365 V500 H70Z" fill="#20475A"/>
+    <path d="M65 424 Q180 379 290 421 T520 404" fill="none" stroke="#80E7D3" stroke-width="12" stroke-linecap="round" opacity=".85"/>
+    <rect x="149" y="132" width="282" height="211" rx="34" fill="none" stroke="#F7FCFC" stroke-width="15" opacity=".95"/>
+    <circle cx="360" cy="184" r="23" fill="url(#coral)"/>
+    <path d="M188 295 L257 218 L302 268 L333 237 L395 308 H183Z" fill="#80E7D3" opacity=".9"/>
+    <path d="M242 376 Q283 326 350 349 Q379 360 396 380 Q369 404 328 405 Q276 407 242 376Z" fill="url(#aqua)"/>
+    <path d="M253 376 L202 344 Q213 375 202 406Z" fill="#54BFD0"/>
+    <circle cx="367" cy="369" r="5" fill="#111A31"/>
+    <path d="M128 431 Q240 397 350 433 T510 428" fill="none" stroke="#80E7D3" stroke-width="7" opacity=".5"/>
+  </g>
+  <!-- B: distinct lens/aperture with a fish-shaped negative-space pupil -->
+  <g filter="url(#shadow)"><rect x="585" y="72" width="390" height="390" rx="92" fill="url(#sea)"/></g>
+  <g clip-path="url(#c2)">
+    <circle cx="780" cy="267" r="147" fill="#80E7D3" opacity=".11"/>
+    <circle cx="780" cy="267" r="128" fill="none" stroke="#80E7D3" stroke-width="17"/>
+    <circle cx="780" cy="267" r="99" fill="none" stroke="#F7FCFC" stroke-width="10" opacity=".84" stroke-dasharray="121 20 121 20 121 20 121 20"/>
+    <path d="M716 267 Q770 209 839 245 Q862 257 878 267 Q846 295 812 303 Q751 317 716 267Z" fill="url(#aqua)"/>
+    <path d="M725 267 L675 230 Q687 266 675 302Z" fill="#54BFD0"/>
+    <circle cx="844" cy="260" r="6" fill="#111A31"/>
+    <path d="M780 99 V128 M780 406 V435 M612 267 H641 M919 267 H948" stroke="#FFBD90" stroke-width="11" stroke-linecap="round"/>
+    <circle cx="874" cy="161" r="9" fill="#FFBD90"/>
+  </g>
+  <!-- C: a lively koi orbiting a recognizable photo tile -->
+  <g filter="url(#shadow)"><rect x="1075" y="72" width="390" height="390" rx="92" fill="url(#sea)"/></g>
+  <g clip-path="url(#c3)">
+    <circle cx="1270" cy="267" r="140" fill="none" stroke="#80E7D3" stroke-width="7" opacity=".28" stroke-dasharray="3 18"/>
+    <rect x="1178" y="165" width="184" height="184" rx="30" fill="#F7FCFC" opacity=".96"/>
+    <path d="M1202 310 L1248 255 L1282 286 L1303 266 L1340 310Z" fill="#80CFC3"/>
+    <circle cx="1318" cy="207" r="14" fill="#F0A16E"/>
+    <path d="M1185 384 Q1220 334 1283 349 Q1322 359 1341 382 Q1311 414 1267 417 Q1215 417 1185 384Z" fill="url(#aqua)"/>
+    <path d="M1198 384 L1150 347 Q1163 383 1150 420Z" fill="#54BFD0"/>
+    <path d="M1247 353 Q1260 375 1247 399" fill="none" stroke="#F7FCFC" stroke-width="7" opacity=".75"/>
+    <circle cx="1322" cy="375" r="5" fill="#111A31"/>
+    <path d="M1150 208 Q1180 177 1205 187" fill="none" stroke="#FFBD90" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="1381" cy="301" r="8" fill="#FFBD90"/>
+  </g>
+  <g fill="#132C40" font-family="-apple-system,BlinkMacSystemFont,'Noto Sans CJK SC',sans-serif" text-anchor="middle">
+    <text x="290" y="530" font-size="26" font-weight="700">A · 深海相框</text>
+    <text x="290" y="570" font-size="17" fill="#506874">照片、游鱼、湖面；缩小仍清晰</text>
+    <text x="780" y="530" font-size="26" font-weight="700">B · 鱼眼索引</text>
+    <text x="780" y="570" font-size="17" fill="#506874">镜头光圈 × 鱼形瞳孔，强调智能检索</text>
+    <text x="1270" y="530" font-size="26" font-weight="700">C · 游弋记忆</text>
+    <text x="1270" y="570" font-size="17" fill="#506874">照片卡片与锦鲤动势，更亲和醒目</text>
+    <text x="780" y="635" font-size="15" fill="#78909C">菜鱼照片小助手 · 图标方向提案（未替换正式应用图标）</text>
+  </g>
+</svg>
