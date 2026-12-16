@@ -46,11 +46,15 @@ inline float EnvFloat(const char* name, float dflt, float lo, float hi) {
 
 inline float ClusterSim() { return EnvFloat("PHOTOCORE_CLUSTER_SIM", 0.70f, 0.3f, 0.99f); }
 
-// 平均链接的“距离”阈值（1 - 余弦相似度）：0.55 = 相似度 0.45 以上才合并。
-// ArcFace R50 在真实相册里（跨年份 / 发型 / 角度）同一人平均相似度约 0.50~0.55、
-// 不同人约 0.05~0.15；0.45（相似度 0.55）会把同一个人按时期拆成好几“位人物”，
-// 0.55 落在两者中间。早先默认 0.83（相似度 0.17）会把一屋子人并成一个，已是 bug。
-inline float ClusterCut() { return EnvFloat("PHOTOCORE_CLUSTER_CUT", 0.55f, 0.1f, 1.2f); }
+// 平均链接的“距离”阈值（1 - 余弦相似度）：0.865 = 相似度 0.135 以上就合并。
+// ArcFace R50 在真实相册里同一人跨年份 / 发型 / 角度差异很大（同人不同时期平均
+// 相似度只有 0.5 上下，还会按时期碎成好几簇），0.45/0.55 会把人拆成多“位”。
+// 在 18,893 张真实相册上逐档实测（top1/top2）：
+//   0.55 → 1185 / 349，0.83 → 1418 / 482，0.865 → 1608 / 486，0.88 → 1655 / 501，
+//   0.90 → 1847 / 529，0.95 → 2209 / 593（人物总数掉到 41，开始乱并）。
+// 0.865 最贴近人工核对的人数分布（约 1600 / 600），再往上第二个人涨得慢、其他人先被并。
+// PHOTOCORE_CLUSTER_CUT 可临时改。
+inline float ClusterCut() { return EnvFloat("PHOTOCORE_CLUSTER_CUT", 0.865f, 0.1f, 1.2f); }
 
 // 余量扩张：没进种子的人，至少要有这么像才归队。
 inline float ClusterExpand() { return EnvFloat("PHOTOCORE_CLUSTER_EXPAND", 0.50f, 0.2f, 0.95f); }
@@ -763,7 +767,7 @@ int pc_face_scan(pc_ctx* ctx, const char* root, const char* db,
   store.WriteMeta("model", "arcface-r50-512");
   {
     char cut_buf[32];
-    snprintf(cut_buf, sizeof(cut_buf), "%.2f", ClusterCut());
+    snprintf(cut_buf, sizeof(cut_buf), "%.3f", ClusterCut());
     store.WriteMeta("threshold", cut_buf);
   }
 

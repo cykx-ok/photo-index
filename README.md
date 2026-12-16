@@ -53,7 +53,7 @@
 | 时间轴浏览 | 年 / 月 / 日分组、网格与列表两种密度、原图与信息面板、视频首帧预览 |
 | 相似照片 | 9×8 dHash（64 位）分桶 + 汉明距离聚类，把连拍、重复保存、截图副本归到一组 |
 | 图中文字搜索 | 离线 OCR，结果持久化；多词 AND、命中片段裁切与高亮 |
-| 人脸找人 | YuNet 检测 → ArcFace R50 512 维特征 → 平均链接聚类（相似度 0.55）；人物命名、隐藏、按时间轴看某个人的照片 |
+| 人脸找人 | YuNet 检测 → ArcFace R50 512 维特征 → 平均链接聚类（距离阈值 0.865）；人物命名、隐藏、按时间轴看某个人的照片 |
 | 实况照片 | 识别 iOS / Android 两种实况封装，实况 ↔ 动态照片互转 |
 | 空间治理 | 占用分析（类型 / 年份 / 月份 / 设备 / 地点）、缩略图缓存统计、按组清理、导出压缩、本地备份 zip |
 | 索引维护 | 复用本地缓存，支持清空缓存和重建索引 |
@@ -168,7 +168,7 @@ macos/                   Swift：窗口与引擎加载
 
 - macOS 端只支持 Apple 芯片（M1 及以后）；安装包未签名，首次启动要右键打开。
 - iOS 端只能读「照片」App 的相册，不能指任意目录；IPA 未签名，需要自签。
-- 人脸聚类是轻量的层次聚类：人很多、角度跨度很大时仍可能合并错误，阈值在 `engine/src/api.cpp` 的 `PHOTOCORE_CLUSTER_CUT`（默认 0.45，即相似度 0.55）与 Android 的 `FaceEngine.kt` 里可调。
+- 人脸聚类是轻量的层次聚类：人很多、角度跨度很大时仍可能合并错误，阈值在 `engine/src/api.cpp` 的 `PHOTOCORE_CLUSTER_CUT`（默认 0.865，即相似度 0.135 以上合并）、`lib/mobile/people.dart` 的 `kClusterCutAndroid` 里可调。
 - 移动端到电脑的搬运走「导出 / 打包 + 网盘或数据线」，应用本身不做局域网直传。
 - 安卓 release 包沿用 debug 签名，只适合自用分发，不能上架。
 - 安装包体积（APK 215 MB）主要来自 166 MB 的 ArcFace 模型。
@@ -209,7 +209,7 @@ Installing:
 | Timeline browsing | Year / month / day grouping, grid and list densities, original-size view with an info panel, video first-frame previews |
 | Similar photos | 9×8 dHash (64-bit) bucketing + Hamming clustering groups bursts, re-saves and duplicated screenshots |
 | In-image text search | Offline OCR with persisted results; multi-word AND, hit snippets cropped and highlighted |
-| Find by face | YuNet detection → ArcFace R50 512-d embeddings → average-linkage clustering (0.55 similarity); rename, hide, or browse one person along the timeline |
+| Find by face | YuNet detection → ArcFace R50 512-d embeddings → average-linkage clustering (distance cut 0.865); rename, hide, or browse one person along the timeline |
 | Live Photos | Recognises both the iOS and the Android container; converts Live Photo ↔ Motion Photo byte-for-byte |
 | Space management | Usage breakdown (type / year / month / device / place), thumbnail cache stats, per-group cleanup, compressed export, local backup zip |
 | Index maintenance | Reuses the local cache; clear the cache or rebuild the index on demand |
@@ -322,7 +322,7 @@ On-device recognition never uploads photos or embeddings. Where exported copies 
 
 - macOS builds are Apple Silicon (M1 or later) only, and the installer is unsigned — right-click → Open on first launch.
 - On iOS the app can only read the Photos library, not an arbitrary folder; the IPA is unsigned and needs signing.
-- Face clustering is lightweight hierarchical clustering: with many people and wide pose variation it can still merge the wrong faces. The threshold is adjustable in `PHOTOCORE_CLUSTER_CUT` (`engine/src/api.cpp`, default 0.45, i.e. 0.55 similarity) and in Android's `FaceEngine.kt`.
+- Face clustering is lightweight hierarchical clustering: with many people and wide pose variation it can still merge the wrong faces. The threshold is adjustable in `PHOTOCORE_CLUSTER_CUT` (`engine/src/api.cpp`, default 0.865, i.e. merge at 0.135 similarity) and in `kClusterCutAndroid` (`lib/mobile/people.dart`).
 - Moving photos from phone to computer is "export / pack + cloud drive or cable"; the app itself does no LAN transfer.
 - The Android release build still uses the debug keystore — fine for personal distribution, not for store submission.
 - The APK is 215 MB mostly because of the 166 MB ArcFace model.

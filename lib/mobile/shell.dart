@@ -3080,7 +3080,7 @@ class _PeopleTabState extends State<PeopleTab> {
     return out.isEmpty ? [g] : out;
   }
 
-  /// 用更严的阈值把这一组重新切开（0.45 vs 默认 0.55）
+  /// 用更严的阈值把这一组重新切开（0.45 vs 默认 0.865）
   Future<void> _split(PersonGroup g) async {
     final ids = {for (final f in g.faces) f.item.id};
     final subset = _recs.where((f) => ids.contains(f.item.id)).toList();

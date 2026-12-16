@@ -40,7 +40,7 @@ class PersonGroup {
 // iOS 这套是初值，等模拟器用真实相册跑完一轮再按实测微调。
 final bool _isIOS = Platform.isIOS;
 
-const double kClusterCutAndroid = 0.55; // 平均链接「距离」阈值（1 - 余弦相似度），与 macOS cluster.cpp 一致
+const double kClusterCutAndroid = 0.865; // 平均链接「距离」阈值（1 - 余弦相似度），与 macOS cluster.cpp 一致
 const int kClusterMinSizeAndroid = 3; // 少于 3 张脸不称其为人
 const double kClusterExpandThrAndroid = 0.50; // 归队至少要这么像
 const double kClusterExpandMarginAndroid = 0.10; // 还要比第二名高出这么多
