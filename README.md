@@ -32,7 +32,7 @@
 
 ### 下载
 
-**下载：从正式发布页选择安装包** · 2026-12-15 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases) · [完整项目介绍](https://cykx-ok.github.io/#project-photo-index)
+**下载：从正式发布页选择安装包** · 2026-12-17 · [全部版本与更新说明](https://github.com/cykx-ok/photo-index/releases) · [完整项目介绍](https://cykx-ok.github.io/#project-photo-index)
 
 | 平台 | 下载 | 系统要求 |
 |---|---|---|
@@ -93,7 +93,7 @@
 
 五支 GIF 均为 1440 × 1000，由真实界面与示例数据合成，并非设备录屏。[在项目介绍页按需播放](https://cykx-ok.github.io/posts/7/)。
 
-> **v0.6.13**：修复 macOS 查看照片时动态只读文字可能触发的退出问题，并补充预览回归测试。[六款产品对照与测试场景](docs/product-review-2026-12.md)。
+> **v0.6.14**：人脸聚类阈值统一为 0.865、修复同人被拆组；图中文字识别提速；大图先显示缩略图并淡入原图；侧栏切换加入过渡动效。[六款产品对照与测试场景](docs/product-review-2026-12.md)。
 
 [Live Photo 和动态照片互转，人物按脸聚类：菜鱼照片小助手](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
 
@@ -149,7 +149,7 @@ macos/                   Swift：窗口与引擎加载
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 模块、数据流、缓存与阈值 |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | 版本变更史 |
 | [docs/FIX-0.6.5-ocr-search.md](docs/FIX-0.6.5-ocr-search.md) | 0.6.5 修「搜图里的字只剩几条」的三处根因与实测 |
-| [docs/FIX-cluster-cut.md](docs/FIX-cluster-cut.md) | 修「所有人在人物页被并成一个人」：聚类阈值 0.83 → 0.45 的实测依据 |
+| [docs/FIX-cluster-cut.md](docs/FIX-cluster-cut.md) | 修「所有人在人物页被并成一个人」：聚类阈值的来龙去脉（当前值 0.865，依据见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)） |
 | [docs/ARCHIVE.md](docs/ARCHIVE.md) | 完整档案：引擎、通道、性能基线、装机路径、已知限制 |
 
 ### 隐私与数据
@@ -188,7 +188,7 @@ Face and text recognition run entirely on-device. No account, no upload of your 
 
 ### Download
 
-**Choose an installer from the latest published release** · 2026-12-15 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases) · [Project overview](https://cykx-ok.github.io/#project-photo-index)
+**Choose an installer from the latest published release** · 2026-12-17 · [All versions and release notes](https://github.com/cykx-ok/photo-index/releases) · [Project overview](https://cykx-ok.github.io/#project-photo-index)
 
 | Platform | Download | Requirements |
 |---|---|---|
@@ -247,7 +247,7 @@ Step-by-step stills: [tile view](screenshots/caiyu-grid.png) → [searching "山
 
 All five GIFs are 1440 × 1000 and assembled from real app screens with sample data. [Play them on demand on the project page](https://cykx-ok.github.io/posts/7/).
 
-> **v0.6.13** fixes a macOS crash involving dynamic read-only text while viewing photos and adds preview regression coverage.
+> **v0.6.14** fixes face clusters being split, unifies the ArcFace threshold at 0.865, speeds up OCR, shows cached thumbnails before full images fade in, and adds a section-switch transition.
 
 [Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#project-photo-index)
 
@@ -303,7 +303,7 @@ Platform split:
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, data flow, caches, thresholds |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | Version history |
 | [docs/FIX-0.6.5-ocr-search.md](docs/FIX-0.6.5-ocr-search.md) | The three stacked root causes behind "searching text in photos returns only a few hits", plus measurements |
-| [docs/FIX-cluster-cut.md](docs/FIX-cluster-cut.md) | Fixing "everyone merged into one person": the evidence behind moving the clustering cut from 0.83 to 0.45 |
+| [docs/FIX-cluster-cut.md](docs/FIX-cluster-cut.md) | History of the clustering-cut fix behind "everyone merged into one person" (current value 0.865; see [ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
 | [docs/ARCHIVE.md](docs/ARCHIVE.md) | Full archive: engine, channels, performance baselines, install paths, known limits |
 
 ### Privacy & data

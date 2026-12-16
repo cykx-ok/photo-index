@@ -288,7 +288,26 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
             _Sidebar(),
             Expanded(child: Column(children: [
               _Header(controller: _search, focus: _searchFocus, onChanged: _searchChanged, onClear: _clearSearch),
-              Expanded(child: _body()),
+              // 侧栏切换时给内容区一个短促的淡入上移，而不是硬切；
+              // key 用 section，同一个小节内滚动/筛选不会触发动画。
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.012),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  child: KeyedSubtree(key: ValueKey(appState.section), child: _body()),
+                ),
+              ),
             ])),
             if (appState.selectedPath != null && const [Section.photos, Section.text, Section.people, Section.similar].contains(appState.section))
               _Inspector(onOpen: _open, onPlayMotion: _playMotion, onToast: _toast),

@@ -2388,8 +2388,16 @@ class _BigPictureState extends State<BigPicture> {
                               fit: BoxFit.contain,
                               cacheWidth: target,
                               frameBuilder: (_, child, frame, synchronous) {
-                                if (synchronous || frame != null) return child;
-                                return const SizedBox.shrink();
+                                if (synchronous) return child;
+                                if (frame == null) return const SizedBox.shrink();
+                                // 缩略图已经顶在下面，原图解好后淡入，避免突然闪一下
+                                return TweenAnimationBuilder<double>(
+                                  tween: Tween(begin: 0, end: 1),
+                                  duration: const Duration(milliseconds: 220),
+                                  curve: Curves.easeOut,
+                                  builder: (_, v, c) => Opacity(opacity: v, child: c),
+                                  child: child,
+                                );
                               },
                               errorBuilder: (_, _, _) => _fallback(item),
                             ),

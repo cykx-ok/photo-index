@@ -1,22 +1,12 @@
 ## 中文
 
-**菜鱼照片小助手 v0.6.13（build 21）**：修复 macOS 查看照片时可能因辅助功能文字编辑生命周期异常而退出的问题。
+**菜鱼照片小助手 v0.6.14（build 22）**：人脸分得更准、文字识别更快、看图不黑屏，并补上界面过渡动效。
 
-- 详情、导出结果和实验室路径文字仍可选择复制，同时避免将只读动态文本包装为可编辑文本框。
-- 增加详情更新、反复打开和关闭预览的回归覆盖；增加 macOS 多格式及损坏、缺失文件预览集成场景。
-- 延续 v0.6.12 的组合筛选、暂停和换库修复，以及指纹相同与文件完全相同的明确区分。
-
-### 延续上一版的功能
-
-- 日期范围可与照片、视频、实况类型叠加；双引号搜索完整短语，筛选可独立清除。
-- 对人脸错误重试、日期选择器打开/清除、整日边界、短语匹配、任务暂停/恢复和中断扫描续跑均有专门回归测试；回归使用公开样片和隔离临时目录。
-- 可一次暂停正在运行的桌面索引与导出；重启不会擅自恢复已暂停的扫描。
-- 扫描中途暂停不替换现有图库，同一会话内继续时复用已完成的解析。
-- 首次运行自动创建 `~/Projects` 人脸索引目录，避免 SQLite 报「unable to open database file」。
-- 旧版残留的不可用状态可以恢复和重试；人物页会展示模型或目录等具体错误。
-- 新增真实照片原生端到端测试，验证识别聚类、头像封面、损坏照片跳过与索引复用；发布前还会验证打包引擎。
-
-> 下方其他平台的系统要求与安装方式保持不变；安装包由 GitHub Actions 在本次发布中重建。
+- **人脸聚类**：修复平均链接聚类的过期堆条目导致同一个人被拆成多组的问题；ArcFace R50（512 维）距离阈值统一为 **0.865**（Mac 与 Android），真实相册前两位人物由 1,185 / 349 变为 1,608 / 486。
+- **图中文字识别提速**：截图精确模式 1280 → 1024、照片快速模式 1024 → 640；每个识别进程改为单线程并降低优先级，吞吐持平、线程数减半，识别时看图不再卡。
+- **看图优先**：大图预览先显示缓存缩略图，原图按屏幕宽度解码并淡入；信息面板与横向小图改用缩略图；网格占位改为柔和底色，不再黑屏；自动预取相邻两张缩略图。
+- **动效**：侧栏切换内容区增加 180 ms 淡入上移过渡。
+- **文档**：同步更新任务耗时文案、README 与架构文档的阈值说明。
 
 ### 安装
 
@@ -32,12 +22,22 @@
 
 ## English
 
-**Caiyu Photo Index v0.6.13 (build 21)** fixes a macOS crash triggered by the accessibility/editing lifecycle of dynamic read-only text while viewing photo details.
+**Caiyu Photo Index v0.6.14 (build 22)** improves face grouping, speeds up OCR, keeps images visible while loading, and adds smoother UI transitions.
 
-- Copyable detail, export, and lab text remains selectable without creating an editable text field.
-- Regression coverage exercises changing details and repeatedly opening and closing previews; a macOS integration scenario covers image formats, corrupt files, and missing files.
-- Earlier releases added composable Mac filters, more reliable pause and library switching, and clearer file-identity comparisons.
+- **Face clustering**: fixed stale heap entries in average-link clustering that split one person into several groups; the ArcFace R50 (512-d) distance threshold is now **0.865** across macOS and Android, taking the two largest people in a real library from 1,185 / 349 to 1,608 / 486 photos.
+- **Faster OCR**: screenshot accuracy mode 1280 → 1024 and photo fast mode 1024 → 640; each recognizer process runs single-threaded at lower priority for the same throughput with half the threads, so browsing stays smooth while OCR runs.
+- **Images first**: the viewer shows the cached thumbnail immediately while the full image decodes at screen width and fades in; the info panel and filmstrip use thumbnails; grid placeholders use a soft surface color instead of black; adjacent thumbnails are prefetched.
+- **Motion**: switching sections in the sidebar now uses a 180 ms fade-and-rise transition.
+- **Docs**: task duration copy, README and architecture threshold notes updated.
 
-Face and text recognition run on-device. No account or photo upload is required. Verify your backup before deleting originals.
+### Install
 
-The ArcFace `w600k_r50` model used for face recognition is subject to InsightFace's non-commercial terms; see `NOTICE.md` before use.
+- **macOS**: Apple Silicon, macOS 13 or later. Open the DMG and drag the app into Applications; right-click → Open if Gatekeeper blocks the first launch.
+- **Android**: Android 8 or later. Pick the APK matching your device ABI (arm64 if unsure). APKs use the project debug signing key and are not store-ready.
+- **iOS**: unsigned IPA; sign it yourself before installing.
+
+Library indexes and app data are preserved. On Android, update with the same signing key and ABI. Verify your backup opens before deleting originals from your phone.
+
+Source and build instructions: <https://github.com/cykx-ok/photo-index> · <https://github.com/cykx-ok/photo-index/blob/main/BUILD.md>
+
+The ArcFace `w600k_r50` model follows InsightFace's non-commercial license, which differs from the app source license; see `NOTICE.md`.
