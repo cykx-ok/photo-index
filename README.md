@@ -2,7 +2,7 @@
 
 [![菜鱼照片小助手功能预览，点击进入全屏导览](screenshots/github-tour.jpg)](https://cykx-ok.github.io/?tour=photo-index#lab)
 
-# 🐟 菜鱼照片小助手 · Caiyu Photo Index
+# <img src="macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png" width="40" alt=""> 菜鱼照片小助手 · Caiyu Photo Index
 
 <!-- intro:zh:start -->
 **手机空间不够了，照片又舍不得删？把照片和视频搬到电脑，实况还能动，找人、搜字也一样方便。**
