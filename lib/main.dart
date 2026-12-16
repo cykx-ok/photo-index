@@ -1286,7 +1286,9 @@ class _Inspector extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          SelectableText(item.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+          SelectionArea(
+            child: Text(item.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+          ),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton.icon(onPressed: () => onOpen(item), icon: const Icon(Icons.fullscreen_rounded, size: 18), label: const Text('预览')),
@@ -1351,7 +1353,9 @@ class _Inspector extends StatelessWidget {
               icon: const Icon(Icons.copy_rounded, size: 15),
             ),
           ]),
-          SelectableText(item.fullPath, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.4)),
+          SelectionArea(
+            child: Text(item.fullPath, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.4)),
+          ),
           const SizedBox(height: 12),
           if (text.isNotEmpty) ...[
             const Divider(),
@@ -1363,7 +1367,9 @@ class _Inspector extends StatelessWidget {
               }),
             ]),
             const SizedBox(height: 4),
-            SelectableText(text, style: const TextStyle(fontSize: 13), maxLines: 12),
+            SelectionArea(
+              child: Text(text, style: const TextStyle(fontSize: 13), maxLines: 12),
+            ),
           ],
           const Divider(),
           Wrap(spacing: 8, runSpacing: 8, children: [

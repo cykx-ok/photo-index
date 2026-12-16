@@ -37,7 +37,7 @@
 
 五支 GIF 均为 1440 × 1000，由真实界面与示例数据合成，并非设备录屏。[在项目介绍页按需播放](https://cykx-ok.github.io/posts/7/)。
 
-> **v0.6.12**：在 Mac 的「更多筛选」里选择至少 10 MiB、有定位、有设备信息或无 EXIF 日期，可叠加日期和关键词。暂停所有任务也会拦截等待中的启动请求。[六款产品对照与测试场景](docs/product-review-2026-12.md)。
+> **v0.6.13**：修复 macOS 查看照片时动态只读文字可能触发的退出问题，并补充预览回归测试。[六款产品对照与测试场景](docs/product-review-2026-12.md)。
 
 [Live Photo 和动态照片互转，人物按脸聚类：菜鱼照片小助手](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
 
@@ -199,7 +199,7 @@ Face and text recognition run entirely on-device. No account, no upload of your 
 
 All five GIFs are 1440 × 1000 and assembled from real app screens with sample data. [Play them on demand on the project page](https://cykx-ok.github.io/posts/7/).
 
-> **v0.6.12** adds desktop filters for size, coordinates, camera metadata and missing EXIF dates, and prevents delayed tasks from bypassing bulk pause.
+> **v0.6.13** fixes a macOS crash involving dynamic read-only text while viewing photos and adds preview regression coverage.
 
 [Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#project-photo-index)
 

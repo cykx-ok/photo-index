@@ -1,10 +1,10 @@
 ## 中文
 
-**菜鱼照片小助手 v0.6.12（build 19）**：快速筛选大文件，改进暂停和换库体验。
+**菜鱼照片小助手 v0.6.13（build 21）**：修复 macOS 查看照片时可能因辅助功能文字编辑生命周期异常而退出的问题。
 
-- Mac「更多筛选」支持至少 10 MiB、有定位、有设备信息、无 EXIF 日期，可组合使用。
-- 拦截批量暂停前排队的任务，换库时丢弃失效索引与过期相似组。
-- 手机和桌面明确区分「指纹相同」和「文件相同」，请核对原图后再整理。
+- 详情、导出结果和实验室路径文字仍可选择复制，同时避免将只读动态文本包装为可编辑文本框。
+- 增加详情更新、反复打开和关闭预览的回归覆盖；增加 macOS 多格式及损坏、缺失文件预览集成场景。
+- 延续 v0.6.12 的组合筛选、暂停和换库修复，以及指纹相同与文件完全相同的明确区分。
 
 ### 延续上一版的功能
 
@@ -32,11 +32,11 @@
 
 ## English
 
-**Caiyu Photo Index v0.6.12 (build 19)** adds composable size and metadata filters on Mac, improves bulk pause and library switching, and clarifies that matching visual fingerprints do not prove file equality.
+**Caiyu Photo Index v0.6.13 (build 21)** fixes a macOS crash triggered by the accessibility/editing lifecycle of dynamic read-only text while viewing photo details.
 
-- The face database and output directories are created automatically on first use.
-- Previous “unavailable” states are recoverable, and the people view shows actionable engine errors with a retry button.
-- Native integration tests cover real-image clustering, corrupt files, cached reruns, and packaged-engine model loading.
+- Copyable detail, export, and lab text remains selectable without creating an editable text field.
+- Regression coverage exercises changing details and repeatedly opening and closing previews; a macOS integration scenario covers image formats, corrupt files, and missing files.
+- Earlier releases added composable Mac filters, more reliable pause and library switching, and clearer file-identity comparisons.
 
 Face and text recognition run on-device. No account or photo upload is required. Verify your backup before deleting originals.
 

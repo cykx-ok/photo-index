@@ -326,4 +326,39 @@ void main() {
     await tester.pump();
     expect(find.text('Summer.mov'), findsOneWidget);
   });
+
+  testWidgets('详情文本更新和反复预览保留选择能力且不创建编辑框', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    appState
+      ..loaded = true
+      ..root = '/demo'
+      ..files = files
+      ..selectedPath = null
+      ..section = Section.photos
+      ..setupPrompt = false
+      ..ocr = {for (final file in files) file.fullPath: '文字 ${file.name}'}
+      ..resetPhotoFilters();
+    await tester.pumpWidget(const PhotoIndexApp());
+    for (var i = 0; i < 12; i++) {
+      final file = files[i % files.length];
+      appState.select(file.fullPath);
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectableText), findsNothing);
+      expect(find.byType(SelectionArea), findsNWidgets(3));
+      expect(find.text('文字 ${file.name}'), findsOneWidget);
+      await tester.ensureVisible(find.text('预览'));
+      await tester.tap(find.text('预览'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BigPicture), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(BigPicture), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+    appState.select(null);
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectionArea), findsNothing);
+  });
 }

@@ -3611,9 +3611,11 @@ class _ExportViewState extends State<ExportView> {
                     if (s.exportZipPath case final path?)
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
-                        child: SelectableText(
-                          '已校验：$path',
-                          style: TextStyle(color: scheme.outline, fontSize: 12),
+                        child: SelectionArea(
+                          child: Text(
+                            '已校验：$path',
+                            style: TextStyle(color: scheme.outline, fontSize: 12),
+                          ),
                         ),
                       ),
                     const SizedBox(height: 6),
@@ -4524,9 +4526,11 @@ class _LabViewState extends State<LabView> {
               detail('选择含同名 JPEG 与 MOV 或 MP4 的文件夹。合成结果另存，不覆盖来源文件。'),
               if (source != null) ...[
                 const SizedBox(height: 6),
-                SelectableText(
-                  source,
-                  style: TextStyle(color: scheme.onSurfaceVariant),
+                SelectionArea(
+                  child: Text(
+                    source,
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
                 ),
               ],
               const SizedBox(height: 8),
