@@ -90,7 +90,7 @@ String _durationText(int ms) {
       : '$m:${sec.toString().padLeft(2, '0')}';
 }
 
-class Thumb extends StatelessWidget {
+class Thumb extends StatefulWidget {
   final MediaFile item;
   final bool selected;
   final VoidCallback? onTap;
@@ -110,7 +110,19 @@ class Thumb extends StatelessWidget {
   });
 
   @override
+  State<Thumb> createState() => _ThumbState();
+}
+
+class _ThumbState extends State<Thumb> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
+    final selected = widget.selected;
+    final onTap = widget.onTap;
+    final onDoubleTap = widget.onDoubleTap;
+    final showDate = widget.showDate;
     final scheme = Theme.of(context).colorScheme;
     final d = item.effectiveDate;
     final typeLabel = item.isVideo ? '视频' : (item.isMotion ? '实况照片' : '照片');
@@ -123,8 +135,14 @@ class Thumb extends StatelessWidget {
           '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')} · $typeLabel$durText',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: onTap,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: AnimatedScale(
+          scale: _hovered && !selected ? 1.025 : 1,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+          child: GestureDetector(
+            onTap: onTap,
           onDoubleTap: onDoubleTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
@@ -194,6 +212,7 @@ class Thumb extends StatelessWidget {
                 ],
               ),
             ),
+          ),
           ),
         ),
       ),

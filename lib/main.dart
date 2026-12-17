@@ -216,7 +216,18 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
         Section.photos || Section.text => appState.visible,
         _ => const [],
       }),
-      transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
+      transitionDuration: const Duration(milliseconds: 220),
+      reverseTransitionDuration: const Duration(milliseconds: 180),
+      transitionsBuilder: (_, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.98, end: 1).animate(curved),
+            child: child,
+          ),
+        );
+      },
     ));
   }
 
