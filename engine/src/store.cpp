@@ -109,7 +109,7 @@ bool FaceStore::LoadRows(std::vector<FaceRow>* out, std::string* err) {
   if (!db_) return false;
   sqlite3_stmt* st = nullptr;
   if (sqlite3_prepare_v2(db_,
-                         "SELECT id, rel_path, embedding, verified, bbox, score FROM faces ORDER BY id",
+                         "SELECT id, rel_path, embedding, verified, bbox, score, COALESCE(cluster_id,-1) FROM faces ORDER BY id",
                          -1, &st, nullptr) != SQLITE_OK) {
     SetErr(err, db_, "读取人脸记录失败");
     return false;
@@ -123,6 +123,7 @@ bool FaceStore::LoadRows(std::vector<FaceRow>* out, std::string* err) {
     if (const unsigned char* bb = sqlite3_column_text(st, 4))
       r.bbox = reinterpret_cast<const char*>(bb);
     r.score = static_cast<float>(sqlite3_column_double(st, 5));
+    r.cluster_id = sqlite3_column_int(st, 6);
     const void* blob = sqlite3_column_blob(st, 2);
     const int bytes = sqlite3_column_bytes(st, 2);
     if (blob && bytes == kEmbDim * static_cast<int>(sizeof(float))) {

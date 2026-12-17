@@ -143,76 +143,76 @@ class _ThumbState extends State<Thumb> {
           curve: Curves.easeOut,
           child: GestureDetector(
             onTap: onTap,
-          onDoubleTap: onDoubleTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(
-                color: selected ? scheme.primary : Colors.transparent,
-                width: 3,
+            onDoubleTap: onDoubleTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: selected ? scheme.primary : Colors.transparent,
+                  width: 3,
+                ),
               ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _thumbLayer(context, item),
-                  if (item.isMotion)
-                    Positioned(
-                      top: 6,
-                      left: 6,
-                      child: _badge(
-                        context,
-                        item.motionPlatform == 'iOS'
-                            ? Icons.motion_photos_on
-                            : Icons.motion_photos_on,
-                      ),
-                    ),
-                  if (item.isVideo)
-                    Positioned(
-                      top: 6,
-                      left: 6,
-                      child: _badge(context, Icons.play_arrow_rounded),
-                    ),
-                  if (item.isVideo &&
-                      AppState.durationOf(item.fullPath) != null)
-                    Positioned(
-                      right: 6,
-                      bottom: 6,
-                      child: _durationBadge(
-                        AppState.durationOf(item.fullPath)!,
-                      ),
-                    ),
-                  if (showDate)
-                    Positioned(
-                      left: 6,
-                      bottom: 6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _thumbLayer(context, item),
+                    if (item.isMotion)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: _badge(
+                          context,
+                          item.motionPlatform == 'iOS'
+                              ? Icons.motion_photos_on
+                              : Icons.motion_photos_on,
                         ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(5),
+                      ),
+                    if (item.isVideo)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: _badge(context, Icons.play_arrow_rounded),
+                      ),
+                    if (item.isVideo &&
+                        AppState.durationOf(item.fullPath) != null)
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: _durationBadge(
+                          AppState.durationOf(item.fullPath)!,
                         ),
-                        child: Text(
-                          '${d.month}月${d.day}日',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            height: 1.3,
+                      ),
+                    if (showDate)
+                      Positioned(
+                        left: 6,
+                        bottom: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            '${d.month}月${d.day}日',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              height: 1.3,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
           ),
         ),
       ),
@@ -301,6 +301,8 @@ class PhotoGrid extends StatelessWidget {
       itemBuilder: (context, i) {
         final f = files[i];
         return Thumb(
+          // 以路径做 key：后台任务刷新列表重排时，点击不会落到别的照片上
+          key: ValueKey('grid-${f.fullPath}'),
           item: f,
           selected: f.fullPath == selectedPath,
           onTap: () => onSelect(f),
@@ -876,6 +878,7 @@ class DaysViewState extends State<DaysView> {
                       itemBuilder: (context, j) {
                         final f = list[j];
                         return Thumb(
+                          key: ValueKey('day-${f.fullPath}'),
                           item: f,
                           selected: f.fullPath == widget.selectedPath,
                           onTap: () => widget.onSelect(f),
@@ -1126,7 +1129,11 @@ class PeopleView extends StatefulWidget {
 }
 
 class _PeopleViewState extends State<PeopleView> {
-  FaceCluster? viewing;
+  // 只记稳定的人物编号，每次 build 从最新簇列表里实时取数据：
+  // 后台分析刷新 PARTIAL 结果时，详情页跟着更新，而不是停在打开那一刻的旧快照。
+  int? viewingId;
+  FaceCluster? viewingSnapshot;
+  String? viewingLabel;
   final Map<int, String> names = {};
   final Set<int> hidden = {};
   // 截图里的脸（游戏角色、聊天头像、表情包）不算“人物”，默认不显示
@@ -1197,7 +1204,11 @@ class _PeopleViewState extends State<PeopleView> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.state.jobs[JobKind.face],
+    // 同时监听整库状态：PARTIAL 刷新换掉 clusters 后立刻跟上最新的人物数据
+    listenable: Listenable.merge([
+      widget.state,
+      widget.state.jobs[JobKind.face],
+    ]),
     builder: (context, _) => _buildPeople(context),
   );
 
@@ -1273,22 +1284,47 @@ class _PeopleViewState extends State<PeopleView> {
       );
     }
 
-    if (viewing != null) {
-      final files =
-          viewing!.files
-              .map(widget.state.byPath)
-              .whereType<MediaFile>()
-              .toList()
-            ..sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
-      return _PersonDetail(
-        cluster: viewing!,
-        label: labelOf(viewing!),
-        files: files,
-        onBack: () => setState(() => viewing = null),
-        onOpen: widget.onOpen,
-        onSelect: (f) => widget.state.select(f.fullPath),
-        onRename: () => _rename(viewing!),
-      );
+    if (viewingId != null) {
+      FaceCluster? live;
+      for (final c in widget.state.clusters) {
+        if (c.id == viewingId) {
+          live = c;
+          break;
+        }
+      }
+      // 簇列表刷新时人物可能短暂缺席（比如阈值重算），先继续显示最后看到的快照，
+      // 编号稳定所以同一个人回来时仍接着同一位，不会变成别人。
+      final viewing = live ?? viewingSnapshot;
+      if (viewing != null) {
+        if (live != null) viewingSnapshot = live;
+        final files =
+            viewing.files
+                .map(widget.state.byPath)
+                .whereType<MediaFile>()
+                .toList()
+              ..sort((a, b) => b.effectiveDate.compareTo(a.effectiveDate));
+        return _PersonDetail(
+          // 让详情页内部状态（选中年份等）跟着人物 id 切换，不串到另一个人
+          key: ValueKey('person-detail-${viewing.id}'),
+          cluster: viewing,
+          // 详情页打开期间用进入时的称呼：后台刷新让列表顺序变了，
+          // 也不会把“人物 1”突然改叫“人物 2”；用户改过名字则实时跟新名字。
+          label: live != null
+              ? ((names[live.id]?.isNotEmpty ?? false)
+                    ? names[live.id]!
+                    : (viewingLabel ?? labelOf(live)))
+              : (viewingLabel ?? labelOf(viewing)),
+          files: files,
+          onBack: () => setState(() {
+            viewingId = null;
+            viewingSnapshot = null;
+            viewingLabel = null;
+          }),
+          onOpen: widget.onOpen,
+          onSelect: (f) => widget.state.select(f.fullPath),
+          onRename: () => _rename(viewing),
+        );
+      }
     }
 
     return Column(
@@ -1365,61 +1401,68 @@ class _PeopleViewState extends State<PeopleView> {
             itemBuilder: (context, i) {
               final c = people[i];
               final label = labelOf(c, i);
-              return Column(
-                children: [
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setState(() => viewing = c),
-                      onSecondaryTap: () => _rename(c),
-                      child: AspectRatio(
-                        aspectRatio: 1,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(80),
-                          child: ClusterAvatar(
-                            cluster: c,
-                            fallbackPath: coverOf(c),
-                            size: 300,
-                            iconSize: 48,
+              return KeyedSubtree(
+                key: ValueKey('person-${c.id}'),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() {
+                          viewingId = c.id;
+                          viewingSnapshot = c;
+                          viewingLabel = label;
+                        }),
+                        onSecondaryTap: () => _rename(c),
+                        child: AspectRatio(
+                          aspectRatio: 1,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(80),
+                            child: ClusterAvatar(
+                              cluster: c,
+                              fallbackPath: coverOf(c),
+                              size: 300,
+                              iconSize: 48,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  Text(
-                    '${fmt(c.files.length)} 张',
-                    style: TextStyle(color: scheme.outline, fontSize: 12),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      IconButton(
-                        tooltip: '起名字',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => _rename(c),
-                        icon: const Icon(Icons.edit_outlined, size: 16),
-                      ),
-                      IconButton(
-                        tooltip: '不是重要人物，隐藏',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () {
-                          setState(() => hidden.add(c.id));
-                          _save();
-                        },
-                        icon: const Icon(
-                          Icons.visibility_off_outlined,
-                          size: 16,
+                    const SizedBox(height: 8),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      '${fmt(c.files.length)} 张',
+                      style: TextStyle(color: scheme.outline, fontSize: 12),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        IconButton(
+                          tooltip: '起名字',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _rename(c),
+                          icon: const Icon(Icons.edit_outlined, size: 16),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                        IconButton(
+                          tooltip: '不是重要人物，隐藏',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            setState(() => hidden.add(c.id));
+                            _save();
+                          },
+                          icon: const Icon(
+                            Icons.visibility_off_outlined,
+                            size: 16,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               );
             },
           ),
@@ -1442,6 +1485,7 @@ class _PersonDetail extends StatefulWidget {
   final void Function(MediaFile) onSelect;
   final VoidCallback onRename;
   const _PersonDetail({
+    super.key,
     required this.cluster,
     required this.label,
     required this.files,
@@ -1735,6 +1779,7 @@ class _PersonDetailState extends State<_PersonDetail> {
                   itemBuilder: (context, j) {
                     final f = list[j];
                     return GestureDetector(
+                      key: ValueKey('month-${f.fullPath}'),
                       onTap: () => widget.onOpen(f),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(8),
@@ -1746,9 +1791,11 @@ class _PersonDetailState extends State<_PersonDetail> {
                                   child: Icon(Icons.play_arrow_rounded),
                                 )
                               : Image.file(
-                                      File(AppState.thumbOf(f.fullPath) ?? f.fullPath),
-                                      fit: BoxFit.cover,
-                                      cacheWidth: 216,
+                                  File(
+                                    AppState.thumbOf(f.fullPath) ?? f.fullPath,
+                                  ),
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 216,
                                   errorBuilder: (_, _, _) => const ColoredBox(
                                     color: Colors.black12,
                                     child: Icon(
@@ -1785,7 +1832,9 @@ class SimilarView extends StatefulWidget {
 }
 
 class _SimilarViewState extends State<SimilarView> {
-  List<MediaFile>? viewing;
+  // 记录所看那一组的代表路径，列表刷新后按路径重新定位最新的一组照片
+  String? viewingKey;
+  List<MediaFile>? viewingSnapshot;
 
   @override
   Widget build(BuildContext context) {
@@ -1854,36 +1903,56 @@ class _SimilarViewState extends State<SimilarView> {
       );
     }
 
-    if (viewing != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: '返回',
-                  onPressed: () => setState(() => viewing = null),
-                  icon: const Icon(Icons.arrow_back_rounded),
-                ),
-                Text(
-                  '这一组有 ${viewing!.length} 张',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-              ],
+    if (viewingKey != null) {
+      List<MediaFile>? live;
+      for (final g in state.duplicateGroups) {
+        if (g.isNotEmpty &&
+            g
+                    .firstWhere(
+                      (f) => f.fullPath == viewingKey,
+                      orElse: () => g.first,
+                    )
+                    .fullPath ==
+                viewingKey) {
+          live = g;
+          break;
+        }
+      }
+      final viewing = live ?? viewingSnapshot;
+      if (viewing != null) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: '返回',
+                    onPressed: () => setState(() {
+                      viewingKey = null;
+                      viewingSnapshot = null;
+                    }),
+                    icon: const Icon(Icons.arrow_back_rounded),
+                  ),
+                  Text(
+                    '这一组有 ${viewing.length} 张',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                ],
+              ),
             ),
-          ),
-          Expanded(
-            child: PhotoGrid(
-              files: viewing!,
-              selectedPath: null,
-              onSelect: (f) => state.select(f.fullPath),
-              onOpen: widget.onOpen,
+            Expanded(
+              child: PhotoGrid(
+                files: viewing,
+                selectedPath: null,
+                onSelect: (f) => state.select(f.fullPath),
+                onOpen: widget.onOpen,
+              ),
             ),
-          ),
-        ],
-      );
+          ],
+        );
+      }
     }
 
     if (!state.duplicatesReady) {
@@ -1964,8 +2033,12 @@ class _SimilarViewState extends State<SimilarView> {
               final g = groups[i];
               final shown = g.take(8).toList();
               return InkWell(
+                key: ValueKey('dup-${g.isNotEmpty ? g.first.fullPath : i}'),
                 borderRadius: BorderRadius.circular(12),
-                onTap: () => setState(() => viewing = g),
+                onTap: () => setState(() {
+                  viewingKey = g.isNotEmpty ? g.first.fullPath : null;
+                  viewingSnapshot = g;
+                }),
                 child: Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
@@ -2163,6 +2236,7 @@ class TextView extends StatelessWidget {
                     final f = files[i];
                     final text = state.ocr[f.fullPath] ?? '';
                     return InkWell(
+                      key: ValueKey('ocr-${f.fullPath}'),
                       borderRadius: BorderRadius.circular(8),
                       onTap: () => onOpen(f),
                       child: Padding(
@@ -2176,7 +2250,10 @@ class TextView extends StatelessWidget {
                             SizedBox(
                               width: 76,
                               height: 76,
-                              child: Thumb(item: f),
+                              child: Thumb(
+                                key: ValueKey('ocr-thumb-${f.fullPath}'),
+                                item: f,
+                              ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -2386,8 +2463,10 @@ class _BigPictureState extends State<BigPicture> {
                       // 一秒多，期间整屏是纯黑的。按屏幕宽度（Retina 物理像素）解码，
                       // 底下先铺一张已经缓存好的缩略图，切图时立刻就看得见。
                       final dpr = MediaQuery.devicePixelRatioOf(context);
-                      final target =
-                          (constraints.maxWidth * dpr).round().clamp(640, 2560);
+                      final target = (constraints.maxWidth * dpr).round().clamp(
+                        640,
+                        2560,
+                      );
                       final thumb = AppState.thumbOf(item.fullPath);
                       return InteractiveViewer(
                         key: ValueKey(item.fullPath),
@@ -2408,13 +2487,15 @@ class _BigPictureState extends State<BigPicture> {
                               cacheWidth: target,
                               frameBuilder: (_, child, frame, synchronous) {
                                 if (synchronous) return child;
-                                if (frame == null) return const SizedBox.shrink();
+                                if (frame == null)
+                                  return const SizedBox.shrink();
                                 // 缩略图已经顶在下面，原图解好后淡入，避免突然闪一下
                                 return TweenAnimationBuilder<double>(
                                   tween: Tween(begin: 0, end: 1),
                                   duration: const Duration(milliseconds: 220),
                                   curve: Curves.easeOut,
-                                  builder: (_, v, c) => Opacity(opacity: v, child: c),
+                                  builder: (_, v, c) =>
+                                      Opacity(opacity: v, child: c),
                                   child: child,
                                 );
                               },
@@ -3669,7 +3750,10 @@ class _ExportViewState extends State<ExportView> {
                         child: SelectionArea(
                           child: Text(
                             '已校验：$path',
-                            style: TextStyle(color: scheme.outline, fontSize: 12),
+                            style: TextStyle(
+                              color: scheme.outline,
+                              fontSize: 12,
+                            ),
                           ),
                         ),
                       ),

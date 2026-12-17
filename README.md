@@ -93,7 +93,7 @@
 
 五支 GIF 均为 1440 × 1000，由真实界面与示例数据合成，并非设备录屏。[在项目介绍页按需播放](https://cykx-ok.github.io/posts/7/)。
 
-> **v0.6.15**：人脸聚类阈值统一为 0.865、修复同人被拆组；图中文字识别提速；大图先显示缩略图并淡入原图；侧栏切换、缩略图悬停与大图开关都有过渡动效。[六款产品对照与测试场景](docs/product-review-2026-12.md)。
+> **v0.6.16**：修复人脸分析等后台刷新时点击查看串到别人/别张照片的问题——人物编号跨轮稳定、头像换名防旧缓存、各列表按稳定 key 实时解析；名字、隐藏与封面始终跟着同一个人。[六款产品对照与测试场景](docs/product-review-2026-12.md)。
 
 [Live Photo 和动态照片互转，人物按脸聚类：菜鱼照片小助手](https://cykx-ok.github.io/posts/7/) · [博客项目页](https://cykx-ok.github.io/#project-photo-index)
 
@@ -247,7 +247,7 @@ Step-by-step stills: [tile view](screenshots/caiyu-grid.png) → [searching "山
 
 All five GIFs are 1440 × 1000 and assembled from real app screens with sample data. [Play them on demand on the project page](https://cykx-ok.github.io/posts/7/).
 
-> **v0.6.15** fixes face clusters being split, unifies the ArcFace threshold at 0.865, speeds up OCR, shows cached thumbnails before full images fade in, and adds motion for section switches, thumbnail hover and the viewer.
+> **v0.6.16** fixes taps landing on the wrong person or photo while face analysis refreshes the lists: person IDs stay stable across re-clustering, covers use fresh filenames to avoid stale cache, and every list resolves live data through stable keys, so names, hidden flags and avatars always follow the same person.
 
 [Project post: finding last year's photo from a few words on a ticket stub](https://cykx-ok.github.io/posts/7/) · [Project page on the blog](https://cykx-ok.github.io/#project-photo-index)
 

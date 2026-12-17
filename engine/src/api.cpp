@@ -194,6 +194,9 @@ bool ExportJson(const std::string& out_path, const std::string& root,
     std::error_code cec;
     fs::create_directories(cover_dir, cec);
   }
+  // 封面文件名带上“最佳脸”的 id：同一个人封面更新时换新文件名，
+  // Flutter 端按路径缓存图片，换名才能保证头像立刻跟着换，不会停在旧脸上。
+  std::set<std::string> keep_covers;
   for (auto& c : clusters) {
     auto bi = best_of.find(c.id);
     if (bi == best_of.end()) continue;
@@ -206,9 +209,27 @@ bool ExportJson(const std::string& out_path, const std::string& root,
     const float cx = bx + bw * 0.5f;
     const float cy = by + bh * 0.42f;
     const float side = std::max(bw, bh) * 1.85f;
-    const std::string dst = cover_dir + "/c" + std::to_string(c.id) + ".jpg";
+    const std::string dst = cover_dir + "/c" + std::to_string(c.id) + "-" +
+                            std::to_string(row.id) + ".jpg";
     if (pc_portrait_jpeg(img, cx, cy, side, 256, dst.c_str(), 0.86f)) {
       c.cover = dst;
+      keep_covers.insert(dst);
+    }
+  }
+  // 上一轮留下、这一轮不再引用的旧头像（编号改名或封面换脸后的残留）。
+  // 先记下来，等新 faces.json 原子替换之后再删：界面此刻可能还在按旧 JSON 显示，
+  // 提前删会让旧头像短暂消失再换成新图。
+  std::vector<fs::path> stale_covers;
+  {
+    std::error_code lec;
+    for (fs::directory_iterator dit(cover_dir, lec), dend; !lec && dit != dend;
+         dit.increment(lec)) {
+      std::error_code fec;
+      if (!dit->is_regular_file(fec)) continue;
+      const fs::path fp = dit->path();
+      const std::string name = fp.filename().string();
+      if (name.empty() || name[0] != 'c' || fp.extension() != ".jpg") continue;
+      if (!keep_covers.count(fp.string())) stale_covers.push_back(fp);
     }
   }
 
@@ -272,16 +293,69 @@ bool ExportJson(const std::string& out_path, const std::string& root,
     fs::rename(tmp, out_path, ec);
     if (ec) return false;
   }
+  for (const auto& stale : stale_covers) {
+    std::error_code rec;
+    fs::remove(stale, rec);
+  }
   if (out_people) *out_people = static_cast<int>(clusters.size());
   if (out_faces) *out_faces = stats.clustered;
   return true;
+}
+
+// 每次重新聚类，簇的内部编号都可能整体换位（谁先谁后由聚类过程决定）。
+// 用上一轮每张脸所属的簇号给新簇“认祖归宗”：重叠最多的旧簇沿用原编号，
+// 新出现的簇才分配新号。分析过程中人物编号、头像、名字、隐藏设置就不会串到别人身上。
+std::vector<int> StabilizeClusterIds(const std::vector<int>& labels,
+                                     const std::vector<int>& prev,
+                                     int* next_id) {
+  std::map<int, std::vector<int>> members;
+  for (size_t i = 0; i < labels.size(); ++i) {
+    if (labels[i] >= 0) members[labels[i]].push_back(static_cast<int>(i));
+  }
+  std::vector<int> order;
+  order.reserve(members.size());
+  for (auto& kv : members) order.push_back(kv.first);
+  std::sort(order.begin(), order.end(), [&](int a, int b) {
+    return members[a].size() > members[b].size();
+  });
+  std::set<int> used;
+  std::map<int, int> remap;
+  for (int lb : order) {
+    const auto& idx = members[lb];
+    std::map<int, int> votes;
+    for (int i : idx) {
+      if (i < static_cast<int>(prev.size()) && prev[i] >= 0) votes[prev[i]]++;
+    }
+    int best_id = -1, best_votes = 0;
+    for (auto& kv : votes) {
+      if (used.count(kv.first)) continue;
+      if (kv.second > best_votes) {
+        best_votes = kv.second;
+        best_id = kv.first;
+      }
+    }
+    if (best_id < 0) {
+      best_id = (*next_id)++;
+    } else if (best_id >= *next_id) {
+      *next_id = best_id + 1;
+    }
+    used.insert(best_id);
+    remap[lb] = best_id;
+  }
+  std::vector<int> out(labels.size(), -1);
+  for (size_t i = 0; i < labels.size(); ++i) {
+    auto it = remap.find(labels[i]);
+    if (it != remap.end()) out[i] = it->second;
+  }
+  return out;
 }
 
 // 归并 + 导出；rows 需要是“有人脸”的记录
 ClusterOutput ClusterAndExport(const std::vector<FaceRow>& rows,
                                const std::vector<int>& existing, float min_sim,
                                const std::string& root, const std::string& out,
-                               int min_photos, int* people, int* faces) {
+                               int min_photos, int* people, int* faces,
+                               int* next_cluster_id) {
   ClusterParams p;
   p.n = static_cast<int>(rows.size());
   p.dim = FaceEngine::kDim;
@@ -320,6 +394,7 @@ ClusterOutput ClusterAndExport(const std::vector<FaceRow>& rows,
   p.photo_id = nullptr;  // 同图约束会误伤正常人物，改用“人脸过多的图整张不认人”
   (void)face_photo;
   ClusterOutput res = pc_cluster(flat.data(), existing, p);
+  res.labels = StabilizeClusterIds(res.labels, existing, next_cluster_id);
   ExportJson(out, root, rows, res.labels, res, min_photos, people, faces);
   return res;
 }
@@ -570,10 +645,16 @@ int pc_face_scan(pc_ctx* ctx, const char* root, const char* db,
   // 内存里的“有人脸”记录，供增量聚类使用
   std::mutex rows_mu;
   std::vector<FaceRow> rows;
+  std::vector<int> row_cluster_ids;  // 与 rows 平行：每张脸上一次导出的稳定簇号
   rows.reserve(loaded.size());
+  row_cluster_ids.reserve(loaded.size());
+  int next_cluster_id = 1;
   for (auto& r : loaded) {
     // 聚类只吃复核通过的脸：被 Vision 否掉的（马桶、饭碗、抱枕）留档但不参与认人
-    if (!r.emb.empty() && r.verified) rows.push_back(r);
+    if (r.emb.empty() || !r.verified) continue;
+    if (r.cluster_id >= next_cluster_id) next_cluster_id = r.cluster_id + 1;
+    rows.push_back(r);
+    row_cluster_ids.push_back(r.cluster_id);
   }
 
   // 列目录
@@ -698,6 +779,7 @@ int pc_face_scan(pc_ctx* ctx, const char* root, const char* db,
           r.bbox = batch[k].bbox;
           r.score = batch[k].score;
           rows.push_back(std::move(r));
+          row_cluster_ids.push_back(-1);
         }
       }
     }
@@ -718,17 +800,18 @@ int pc_face_scan(pc_ctx* ctx, const char* root, const char* db,
         {
           std::lock_guard<std::mutex> rl(rows_mu);
           snapshot = rows;
-        }
-        existing.assign(snapshot.size(), -1);
-        // 继承上次的归类，保证人物编号稳定
-        {
-          std::lock_guard<std::mutex> rl(rows_mu);
-          for (size_t k = 0; k < snapshot.size() && k < rows.size(); ++k) {
-            existing[k] = rows[k].cluster_id;
-          }
+          existing = row_cluster_ids;
+          existing.resize(snapshot.size(), -1);
         }
         auto st = ClusterAndExport(snapshot, existing, ClusterSim(), root, out_json, 3,
-                                   &people, &faces);
+                                   &people, &faces, &next_cluster_id);
+        // 记住这一轮的稳定编号，下一轮据此继承，避免中途重新洗牌
+        {
+          std::lock_guard<std::mutex> rl(rows_mu);
+          for (size_t k = 0; k < snapshot.size() && k < row_cluster_ids.size(); ++k) {
+            row_cluster_ids[k] = st.labels[k];
+          }
+        }
         partial(user, people, faces);
         const double ms = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - t0).count();
@@ -742,19 +825,15 @@ int pc_face_scan(pc_ctx* ctx, const char* root, const char* db,
 
   // 收尾：最终聚类 + 写回数据库 + 导出
   std::vector<FaceRow> snapshot;
+  std::vector<int> existing;
   {
     std::lock_guard<std::mutex> rl(rows_mu);
     snapshot = rows;
-  }
-  std::vector<int> existing(snapshot.size(), -1);
-  {
-    std::lock_guard<std::mutex> rl(rows_mu);
-    for (size_t k = 0; k < snapshot.size() && k < rows.size(); ++k) {
-      existing[k] = rows[k].cluster_id;
-    }
+    existing = row_cluster_ids;
+    existing.resize(snapshot.size(), -1);
   }
   auto st = ClusterAndExport(snapshot, existing, ClusterSim(), root, out_json, 3, &people,
-                             &faces);
+                             &faces, &next_cluster_id);
 
   // 写回 cluster_id 供下次增量使用
   std::vector<std::pair<int64_t, int>> updates;
